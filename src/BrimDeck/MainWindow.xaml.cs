@@ -1040,8 +1040,7 @@ public partial class MainWindow : Window
         if (_frame.Edge != ScreenEdge.Top || _fullFrameHeight <= 0 || _fullFrameWidth <= 0) return;
         double compactH = Math.Min(_fullFrameHeight, Math.Max(64, Math.Ceiling(Collapsed.Surface.Bottom + 36)));
         double compactW = CompactHostWidth(Collapsed.Surface.Right, _fullFrameWidth, FrameWidth, _windowCompact, _windowOffset);
-        if (Math.Abs(FrameHeight - compactH) >= 1) FrameHeight = compactH;
-        if (Math.Abs(FrameWidth - compactW) >= 1) FrameWidth = compactW;
+        ResizePanelHost(compactW, compactH);
         _windowCompact = FrameHeight < _fullFrameHeight - 0.5 || FrameWidth < _fullFrameWidth - 0.5;
     }
 
@@ -1050,16 +1049,23 @@ public partial class MainWindow : Window
         if (!_windowCompact || _frame.Edge != ScreenEdge.Top || _fullFrameHeight <= 0 || _fullFrameWidth <= 0) return;
         double needH = Math.Min(_fullFrameHeight, Math.Max(64, Math.Ceiling(Collapsed.Surface.Bottom + 36)));
         double needW = CompactHostWidth(Collapsed.Surface.Right, _fullFrameWidth, FrameWidth, _windowCompact, _windowOffset);
-        if (FrameHeight < needH) FrameHeight = needH;
-        if (FrameWidth < needW) FrameWidth = needW;
+        ResizePanelHost(needW, needH, growOnly: true);
     }
 
     private void RestoreFullWindowSize()
     {
         if (!_windowCompact || _fullFrameWidth <= 0 || _fullFrameHeight <= 0) return;
         _windowCompact = false;
-        if (Math.Abs(FrameWidth - _fullFrameWidth) >= 0.5) FrameWidth = _fullFrameWidth;
-        if (Math.Abs(FrameHeight - _fullFrameHeight) >= 0.5) FrameHeight = _fullFrameHeight;
+        ResizePanelHost(_fullFrameWidth, _fullFrameHeight, tolerance: .5);
+    }
+
+    private void ResizePanelHost(double width, double height, double tolerance = 1, bool growOnly = false)
+    {
+        bool changeWidth = growOnly ? width > FrameWidth : Math.Abs(FrameWidth - width) >= tolerance;
+        bool changeHeight = growOnly ? height > FrameHeight : Math.Abs(FrameHeight - height) >= tolerance;
+        if (changeWidth && changeHeight && !_frame.Across && WindowsHost.TryResizePanel(this, width, height)) return;
+        if (changeWidth) FrameWidth = width;
+        if (changeHeight) FrameHeight = height;
     }
 
     // The panel has just turned from open to closed (_expanded is already false), by SetExpanded or by a new foreground context:

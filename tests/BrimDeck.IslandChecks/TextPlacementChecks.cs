@@ -1,8 +1,10 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using BrimDeck;
+using BrimDeck.Native;
 
 // A text drawn by DirectWrite (CompactRaster) is rasterized at its device-pixel phase. When an ancestor moves it without laying it
 // out again, WPF does not redraw it; TextPlacement notices the move after the layout pass and asks for a redraw. One listener per
@@ -28,7 +30,7 @@ internal static class TextPlacementChecks
         var window = new Window
         {
             Width = 200, Height = 100, Content = new Grid { Children = { mover } }, ShowInTaskbar = false, ShowActivated = false,
-            WindowStyle = WindowStyle.None, Left = -20000, Top = -20000,
+            WindowStyle = WindowStyle.None, AllowsTransparency = true, ResizeMode = ResizeMode.NoResize, Left = -20000, Top = -20000,
         };
         int failures = 0;
         void Check(string what, bool ok)
@@ -66,12 +68,58 @@ internal static class TextPlacementChecks
             Settle();
             Check("a hidden text moved to a new phase is drawn again once shown", probe.Renders > renders);
 
+            var shift = new TranslateTransform();
+            mover.RenderTransform = shift;
+            Settle();
+            renders = probe.Renders;
+            shift.X = .5 / dpi;
+            Settle();
+            Check("translation without layout updates the pixel phase", probe.Renders > renders);
+            renders = probe.Renders;
+            mover.Margin = new Thickness(10 + 3.25 / dpi, 10, 0, 0);
+            Settle();
+            Check("layout and translation agree on the phase after a whole pixel move", probe.Renders == renders);
+            var scale = new ScaleTransform(1.25, 1.25);
+            mover.RenderTransform = scale;
+            Settle();
+            renders = probe.Renders;
+            scale.ScaleX = 1.5;
+            Settle();
+            Check("a replacement scale transform still changes the text grid", probe.Renders > renders);
+
+            CheckHostSize(window, Check);
             CheckBackdrops(window, Check);
             CheckEdges(window, Check);
             CheckGlow(window, Check);
         }
         finally { window.Close(); }
         return failures == 0 ? 0 : 1;
+    }
+
+    private static void CheckHostSize(Window window, Action<string, bool> check)
+    {
+        var source = (HwndSource)PresentationSource.FromVisual(window);
+        var dpi = VisualTreeHelper.GetDpi(window);
+        double left = window.Left, top = window.Top, width = window.Width, height = window.Height;
+        int sizes = 0;
+        IntPtr CountSize(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (message == 0x0005) sizes++; // WM_SIZE
+            return IntPtr.Zero;
+        }
+        void Resize(double w, double h)
+        {
+            sizes = 0;
+            bool resized = WindowsHost.TryResizePanel(window, w, h);
+            Settle();
+            check("a two-axis resize sends one WM_SIZE and preserves the panel origin",
+                resized && sizes == 1 && window.Left == left && window.Top == top);
+            check("WPF picks up both host dimensions at the window DPI",
+                Math.Abs(window.Width - w) * dpi.DpiScaleX <= .501 && Math.Abs(window.Height - h) * dpi.DpiScaleY <= .501);
+        }
+        source.AddHook(CountSize);
+        try { Resize(363, 207); Resize(width, height); }
+        finally { source.RemoveHook(CountSize); }
     }
 
     private static void CheckBackdrops(Window window, Action<string, bool> check)

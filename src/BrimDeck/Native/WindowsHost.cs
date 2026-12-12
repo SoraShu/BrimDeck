@@ -488,6 +488,18 @@ public sealed class WindowsHost : IDisposable
     // Moves the window without resizing it, in one step and in device pixels.
     public static void MoveTo(Window window, int x, int y)
         => SetWindowPos(new WindowInteropHelper(window).Handle, IntPtr.Zero, x, y, 0, 0, 0x0001 | 0x0004 | 0x0010); // SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+    // A layered window needs a new backing surface on resize. Changing Width and Height
+    // separately also builds the intermediate surface. WPF updates both properties from WM_SIZE.
+    internal static bool TryResizePanel(Window window, double width, double height)
+    {
+        if (window.WindowState != WindowState.Normal || window.SizeToContent != SizeToContent.Manual ||
+            PresentationSource.FromVisual(window) is not HwndSource { CompositionTarget: { } target } source) return false;
+        var pixels = target.TransformToDevice.Transform(new Vector(width, height));
+        int w = (int)Math.Round(pixels.X, MidpointRounding.AwayFromZero);
+        int h = (int)Math.Round(pixels.Y, MidpointRounding.AwayFromZero);
+        const uint noMove = 0x0002, noZOrder = 0x0004, noActivate = 0x0010;
+        return w > 0 && h > 0 && SetWindowPos(source.Handle, IntPtr.Zero, 0, 0, w, h, noMove | noZOrder | noActivate);
+    }
     // Raises a visible panel once, preserving focus and display/hide rules; an ordinary panel (topmost false) stays ordinary,
     // in front of the other ordinary windows, the window in use included.
     public static void RaiseOnce(Window window, bool topmost = true)
