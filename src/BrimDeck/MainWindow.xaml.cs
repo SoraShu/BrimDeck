@@ -1241,6 +1241,7 @@ public partial class MainWindow : Window
         // on, on the same drawer curve, rather than holding for the closing's delay and starting a whole new move.
         int carried = !turning && !expanded ? _turn.Carried(now, false, duration) : 0;
         if (carried > 0) duration = carried;
+        if (turning && keyboard && Settings.ForceTopmost && KeepsAbove) _taskbarMirror.AfterHotkey(duration);
         ExpandedContent.IsHitTestVisible = expanded;
         if (expanded)
         {
