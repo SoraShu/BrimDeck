@@ -44,6 +44,8 @@ internal static class Checks
             Set(center, "Icons", new NoticeIcons(Dispatcher.CurrentDispatcher, _ => Task.FromResult<byte[]?>(null), _ => false));
             Set(app, "Notices", center);
             var deck = (MainWindow)RuntimeHelpers.GetUninitializedObject(typeof(MainWindow));
+            const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(MainWindow).GetField("_app", instance)!.SetValue(deck, app);
             var window = new IslandNotice(deck, app);
             try { window.Prepare(); }
             catch (Exception ex) { return Fail($"warm-up threw {ex.GetType().Name}: {ex.Message}{Environment.NewLine}{ex.StackTrace}"); }
@@ -51,6 +53,15 @@ internal static class Checks
             if (window.IsVisible) return Fail("warm-up left the notice window shown");
             if (window.Covering) return Fail("warm-up left the notice window covering the island");
             Console.WriteLine("PASS: the notice window warms up without throwing and ends hidden");
+            // Prepare skips effects until the first layout has supplied a shape.
+            var monitor = new DipRect(0, 0, 1920, 1080);
+            var shape = CollapsedGeometry.Resolve(app.Settings, CompactStyle.Capsule, monitor, monitor);
+            typeof(IslandNotice).GetField("_shape", instance)!.SetValue(window, shape);
+            var rest = new System.Windows.Rect(0, 0, shape.Surface.Width, shape.Surface.Height);
+            typeof(IslandNotice).GetField("_island", instance)!.SetValue(window, rest);
+            var scale = typeof(IslandNotice).GetField("_k", instance)!;
+            scale.SetValue(window, 1d);
+            window.Prepare();
             var lights = ((System.Windows.Controls.Panel)window.Content).Children.OfType<System.Windows.Controls.Canvas>()
                 .SelectMany(layer => layer.Children.OfType<System.Windows.FrameworkElement>())
                 .Where(layer => layer.Effect is System.Windows.Media.Effects.BlurEffect).ToArray();
@@ -59,12 +70,28 @@ internal static class Checks
             window.Prepare();
             if (!lights.Select(layer => layer.Effect).SequenceEqual(effects))
                 return Fail("preparing the same surface replaced its blur effects");
-            var scale = typeof(IslandNotice).GetField("_k", BindingFlags.Instance | BindingFlags.NonPublic)!;
             scale.SetValue(window, (double)scale.GetValue(window)! + 1);
             window.Prepare();
             if (lights.Where((layer, i) => ReferenceEquals(layer.Effect, effects[i])).Any())
                 return Fail("changing the notification design scale retained an old blur radius");
             Console.WriteLine("PASS: the notice window reuses its effects until the surface scale changes");
+            // The spring steps the clip before the first nonzero opacity. The returning row must
+            // already fit the moving edges on that frame and keep its natural width throughout.
+            typeof(IslandNotice).GetField("_restIsland", instance)!.SetValue(window, rest);
+            typeof(IslandNotice).GetField("_cx", instance)!.SetValue(window, rest.Width / 2);
+            var picture = new System.Windows.Media.Imaging.RenderTargetBitmap((int)rest.Width, (int)rest.Height, 96, 96, PixelFormats.Pbgra32);
+            typeof(IslandNotice).GetMethod("ShowIslandPicture", instance)!.Invoke(window, [picture]);
+            var row = (System.Windows.Controls.Image)typeof(IslandNotice).GetField("_returnImage", instance)!.GetValue(window)!;
+            row.Opacity = 0;
+            var clip = typeof(IslandNotice).GetMethod("UpdateReboundClips", instance)!;
+            clip.Invoke(window, [rest.Width / 2]);
+            if (row.Clip is not RectangleGeometry cut || cut.Rect.Width > rest.Width / 2 || cut.Rect.Width <= 0
+                || Math.Abs(cut.Rect.Left + cut.Rect.Right - rest.Width) > .001 || row.Width != rest.Width)
+                return Fail("the first visible return frame must clip the centred row without scaling it");
+            row.Opacity = 1;
+            clip.Invoke(window, [rest.Width]);
+            if (row.Clip is not null || row.Width != rest.Width) return Fail("the settled row must be fully visible");
+            Console.WriteLine("PASS: the returning row keeps its width and is clipped from the first fade frame until it fits");
             window.Close();
             return 0;
         }

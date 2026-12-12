@@ -452,7 +452,8 @@ public partial class MainWindow
         if (_expanded || _poweringOff || BootHoldsPointer || Collapsed.Style == CompactStyle.Line
             || Compact.Visibility != Visibility.Visible || Island.ActualWidth <= 0 || Island.ActualHeight <= 0 || !(dpi > 0))
             return null;
-        if (SurfaceOnScreen) RefreshCompactCounts();
+        if (_islandCovered || SurfaceOnScreen) RefreshCompactCounts();
+        if (_islandCovered && _compactClock is not null) _compactClock.Time = DateTime.Now;
         var fadeImg = _compactFadeImage;
         bool hideFade = fadeImg is { Visibility: Visibility.Visible };
         double prevCompact = Compact.Opacity;
@@ -494,8 +495,8 @@ public partial class MainWindow
         }
     }
 
-    // A notice that sprang to a width of its own springs back to the island's (IslandNotice.StartExitRebound), over the island it
-    // covers: the island's own content waits unseen and fades in once the notice has gone (SetIslandCovered, reveal).
+    // The rebound fades in a snapshot while the live row stays hidden. If no snapshot is available,
+    // SetIslandCovered fades in the live row when the notice leaves.
     internal void HoldIslandContent()
     {
         if (_expanded || _poweringOff || BootHoldsPointer || !Soft.Enabled || Compact.Visibility != Visibility.Visible || Collapsed.Style == CompactStyle.Line) return;

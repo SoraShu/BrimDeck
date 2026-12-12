@@ -271,7 +271,8 @@ internal sealed partial class IslandNotice
         }
         if (_returnImage.Visibility == Visibility.Visible && _restIsland.Width > 0)
         {
-            if (_returnImage.Opacity > 0.001 && w < _restIsland.Width - 0.5)
+            // Width is stepped before opacity. Clip even the first frame that fades in.
+            if (w < _restIsland.Width - 0.5)
             {
                 double clipW = Math.Max(0, w - 2 * safeInset);
                 double clipX = (_restIsland.Width - clipW) * 0.5;
@@ -573,14 +574,19 @@ internal sealed partial class IslandNotice
         UpdateDeclaredGround();
     }
 
+    private void FadeOutIslandPicture()
+    {
+        if (_returnImage.Source is not null && _returnImage.Opacity > .001)
+            FadeOnFrames(_returnImage, _returnImage.Opacity, 0, NoticeRebound.ExitFadeSeconds, 0, CubicInOutEase, ClearReturnSnapshot);
+        else ClearReturnSnapshot();
+    }
+
     private void StartReboundEnter()
     {
         double fromW = LiveReboundWidth(), speed = ReboundSpeed;
-        double back = _returnImage.Visibility == Visibility.Visible && _returnImage.Source is not null ? _returnImage.Opacity : 0;
         ClearReboundMotion();
         ClearReboundFades();
-        if (back > .001) FadeOnFrames(_returnImage, back, 0, NoticeRebound.ExitFadeSeconds, 0, CubicInOutEase, ClearReturnSnapshot);
-        else ClearReturnSnapshot();
+        FadeOutIslandPicture();
 
         _reboundBackdrop.Visibility = Visibility.Visible;
         _reboundContentSlot.Visibility = Visibility.Visible;
@@ -752,12 +758,22 @@ internal sealed partial class IslandNotice
         ClearReboundFades();
 
         _buttons.IsHitTestVisible = false;
-        ClearReturnSnapshot();
         _deck.HoldIslandContent();
 
         _reboundPhase = ReboundPhase.Exit;
-        _targetWidth = _restIsland.Width;
-        var spring = NoticeRebound.Return(liveW, _targetWidth, speed, _shape.Scale);
+        // Keep the outgoing words clipped in their own coordinates. Only the backdrop changes width.
+        var spring = NoticeRebound.Return(liveW, _restIsland.Width, speed, _shape.Scale);
+        // Mirror the entrance: fade the fixed-size row in while the notice fades out. If interrupted
+        // on the way in, continue from the opacity already on screen.
+        double back = _returnImage.Opacity;
+        var picture = _deck.CaptureCompactSnapshot(_dpi);
+        if (picture is not null)
+        {
+            ShowIslandPicture(picture);
+            FadeOnFrames(_returnImage, back, 1, NoticeRebound.ContentFadeInDuration,
+                back > 0 ? 0 : NoticeRebound.ContentFadeInStart, CubicOutEase);
+        }
+        else ClearReturnSnapshot();
 
         if (glow0 > 0.001 || shade0 > 0.001 || edge0 > 0.001)
         {
@@ -770,7 +786,7 @@ internal sealed partial class IslandNotice
 
         RunSpring(spring, () =>
         {
-            if (generation == _generation && _item is null) Finish(reveal: true, keepIsland: true);
+            if (generation == _generation && _item is null) Finish(reveal: true, instantReveal: picture is not null, keepIsland: true);
             else StopMotion(resetRebound: true, keepReturn: true);
         });
         FadeOnFrames(_content, content0, 0, NoticeRebound.ExitFadeSeconds, 0, CubicInOutEase);
@@ -785,7 +801,7 @@ internal sealed partial class IslandNotice
         ClearReboundMotion();
         _buttons.IsHitTestVisible = false;
         _reboundPhase = ReboundPhase.Exit;
-        _targetWidth = _restIsland.Width;
+        FadeOutIslandPicture();
         if (glow0 > 0.001 || shade0 > 0.001 || edge0 > 0.001)
         {
             _fadeGlow0 = _glowOp = glow0;
@@ -796,7 +812,7 @@ internal sealed partial class IslandNotice
         }
         FadeOnFrames(_content, content0, 0, NoticeRebound.ExitFadeSeconds, 0, CubicInOutEase);
         FadeOnFrames(_buttons, buttons0, 0, Math.Min(0.09, NoticeRebound.ExitFadeSeconds), 0, CubicInOutEase);
-        RunSpring(NoticeRebound.Return(liveW, _targetWidth, speed, _shape.Scale), () =>
+        RunSpring(NoticeRebound.Return(liveW, _restIsland.Width, speed, _shape.Scale), () =>
         {
             if (generation != _generation || _item is null) return;
             _currentWidth = _restIsland.Width;
