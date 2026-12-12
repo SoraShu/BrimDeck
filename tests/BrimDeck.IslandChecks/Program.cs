@@ -95,6 +95,7 @@ internal static class Checks
             CheckNoticeGap(window, deck, shape);
             window.Close();
             CheckMotionHandoff();
+            NoticeRenderingChecks.Run();
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }

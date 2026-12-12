@@ -401,6 +401,7 @@ public partial class MainWindow
             Duration = TimeSpan.FromMilliseconds(Math.Max(1, durationMs)),
             EasingFunction = easing,
         };
+        IslandNotice.LimitFrames(anim);
         anim.Completed += (_, _) =>
         {
             if (gen != _compactFadeGen) return;

@@ -18,8 +18,7 @@ namespace BrimDeck;
 // - A single layout-free DrawingVisual host (_reboundBackdrop) paints shadow, shade, glow, body, and edge light directly
 //   from pure-CPU 3-slice bitmaps (ReboundSlices + CompactShadowView). Changing width never triggers WPF Measure/Arrange,
 //   never rebuilds IslandBorder Bezier outlines or Pen-widened strokes, and never runs WPF BlurEffect / RenderTargetBitmap.
-// - Shade, glow, and edge light fade via reusable ImageBrushes (per-brush Opacity) instead of multi-child Grid.Opacity,
-//   avoiding per-frame offscreen Pbgra32 Intermediate RenderTargets in WPF's software rasterizer.
+// - The shade, glow and edge light each fade by changing the opacity of a retained visual layer.
 // - The notice's content slot (_reboundContentSlot) and return snapshot (_returnImage) sit directly on _stage at fixed
 //   centred coordinates, so BrowserLabel never sees LayoutUpdated or re-rasterizes during width animation; simple rectangular
 //   clips are applied only while the island is narrower than the content.
@@ -41,7 +40,9 @@ internal sealed partial class IslandNotice
     private double _cx, _currentWidth, _targetWidth, _drawnWidth;
     private int _widthGen, _glowGen;
     private double _sliceDpi = 1;
-    private bool _reboundShadowVisible;
+    private ReboundSlices.Slice3? _shadowSlice;
+    private double _shadowDepth;
+    private bool _shadowOcclude;
     private double _reboundShadowOpacity = 1;
 
     private ReboundSlices.Slice3? _sliceShade, _sliceGlow, _sliceEdge;
@@ -101,15 +102,13 @@ internal sealed partial class IslandNotice
 
     private void EnsureReboundLoop()
     {
-        // Always register directly with Motion (idempotent): caching a local active flag can desync if Motion.Tick
-        // drops the visual while hidden, leaving future springs or Finish() callbacks permanently unexecuted.
-        Motion.Start(_reboundBackdrop, StepReboundFrame);
+        NoticeFrameClock.Start(_reboundBackdrop, StepReboundFrame);
     }
 
     private bool StepReboundFrame(double now)
     {
-        double frame = 1.0 / Math.Max(30, Motion.FrameRate);
-        // When Motion.Tick fires with (now + 1000) because the element became hidden, force immediate completion even on
+        double frame = 1.0 / Math.Clamp(Motion.FrameRate, 30, FrameLimit);
+        // When the clock fires with (now + 1000) because the element became hidden, force immediate completion even on
         // the very first tick (_reboundLoopLast is NaN) so Finish() / SettleReboundWidth() is never stranded.
         bool forceComplete = !_reboundBackdrop.IsVisible || now - Eased.Now > 100;
         double dt = forceComplete ? 1000 : 0;
@@ -123,7 +122,7 @@ internal sealed partial class IslandNotice
             int gen = _widthGen;
             _springT += dt > 500 ? _springEnd : dt;
             bool done = _springT >= _springEnd;
-            SetReboundWidth(done ? _spring.To : _spring.At(_springT).Width);
+            SetReboundWidth(done ? _spring.To : _spring.At(_springT).Width, deferPaint: true);
             if (done && gen == _widthGen)
             {
                 _springMoving = false;
@@ -139,7 +138,7 @@ internal sealed partial class IslandNotice
             _pulseT += dt > 500 ? NoticeRebound.PulseSeconds : dt;
             bool done = _pulseT >= NoticeRebound.PulseSeconds;
             double reach = NoticeRebound.PulseDip * _shape.Scale;
-            SetReboundWidth(done ? _targetWidth : _targetWidth + 2 * reach * NoticeRebound.PulseAt(_pulseT));
+            SetReboundWidth(done ? _targetWidth : _targetWidth + 2 * reach * NoticeRebound.PulseAt(_pulseT), deferPaint: true);
             if (done && gen == _widthGen)
             {
                 _pulsing = false;
@@ -240,12 +239,12 @@ internal sealed partial class IslandNotice
         return Math.Max(1, n / px);
     }
 
-    private void SetReboundWidth(double width)
+    private void SetReboundWidth(double width, bool deferPaint = false)
     {
         double w = SnapReboundWidth(width);
         _drawnWidth = w;
         UpdateReboundClips(w);
-        if (_reboundBackdrop.Visibility == Visibility.Visible)
+        if (!deferPaint && _reboundBackdrop.Visibility == Visibility.Visible)
             RedrawReboundBackdrop();
     }
 
@@ -287,6 +286,7 @@ internal sealed partial class IslandNotice
         }
     }
 
+    private Action<DrawingContext, double, double, double, double>? _fallbackBody;
     private void RedrawReboundBackdrop(bool force = false)
     {
         if (_shape is null || !(_restIsland.Height > 0)) return;
@@ -296,7 +296,7 @@ internal sealed partial class IslandNotice
         byte shadeB = (byte)Math.Clamp(Math.Round(_shadeOp * 255), 0, 255);
         byte glowB = (byte)Math.Clamp(Math.Round(_glowOp * 255), 0, 255);
         byte edgeB = (byte)Math.Clamp(Math.Round(_edgeOp * 255), 0, 255);
-        byte shadowB = _reboundShadowVisible ? (byte)Math.Clamp(Math.Round(_reboundShadowOpacity * 255), 0, 255) : (byte)0;
+        byte shadowB = _shadowSlice is not null ? (byte)Math.Clamp(Math.Round(_reboundShadowOpacity * 255), 0, 255) : (byte)0;
 
         bool needShade = shadeB > 0 && _sliceShade is not null;
         bool needGlow = glowB > 0 && _sliceGlow is not null;
@@ -318,18 +318,12 @@ internal sealed partial class IslandNotice
             double hSnap = Math.Max(1 / dpi, Math.Round(_restIsland.Height * dpi) / dpi);
             bool opaque = !SeeThrough;
 
-            ReboundSlices.Slice3? shadowSlice = null;
-            double shadowDepth = 0;
-            bool shadowOcclude = opaque;
-            if (_reboundShadowVisible && _reboundShadowOpacity > 0.001)
-                shadowSlice = _deck.IslandShadow.TryGetReboundSlice(hSnap, dpi, out shadowDepth, out shadowOcclude);
-
             if (_reboundPixelTheme && _reboundPattern is not null)
                 _grainShift.X = _restIsland.Width > 0 ? _restIsland.X : 0;
 
             _reboundBackdrop.Update(
                 left, top, wSnap, hSnap, dpi,
-                shadowSlice, shadowDepth, shadowOcclude, _reboundShadowOpacity,
+                _shadowSlice, _shadowDepth, _shadowOcclude, _reboundShadowOpacity,
                 needShade ? _sliceShade : null,
                 needGlow ? _sliceGlow : null,
                 needEdge ? _sliceEdge : null,
@@ -337,7 +331,7 @@ internal sealed partial class IslandNotice
                 _bodySlice,
                 _reboundPattern,
                 _reboundPixelTheme,
-                DrawFallbackBody);
+                _fallbackBody ??= DrawFallbackBody);
         }
 
         _reboundBackdrop.SetOpacities(
@@ -387,6 +381,7 @@ internal sealed partial class IslandNotice
 
     private void ClearReboundSlices()
     {
+        _shadowSlice = null;
         _sliceShade = null;
         _sliceGlow = null;
         _sliceEdge = null;
@@ -530,7 +525,11 @@ internal sealed partial class IslandNotice
             pixelDip, _look.RimWidth, topRimOpacity,
             _look.Surface, _look.Gradient, Rim, bevelBrush, _surfaceOpacity, _rimOpacity);
 
-        _reboundShadowVisible = _deck.IslandShadow.Visibility == Visibility.Visible;
+        // Height and DPI stay fixed throughout a spring. Only the width of the
+        // centre strip changes, so resolve the shadow once alongside the body.
+        _shadowSlice = _deck.IslandShadow.Visibility == Visibility.Visible
+            ? _deck.IslandShadow.TryGetReboundSlice(_restIsland.Height, SliceDpi, out _shadowDepth, out _shadowOcclude)
+            : null;
         UpdateDeclaredGround();
         _lastBackdropGeom = default;
     }
@@ -549,7 +548,7 @@ internal sealed partial class IslandNotice
         EnsureReboundLoop();
     }
 
-    private void StopFades(params UIElement[] elements)
+    private void StopFades(params ReadOnlySpan<UIElement> elements)
     {
         foreach (var element in elements)
         {
@@ -592,7 +591,6 @@ internal sealed partial class IslandNotice
         _reboundBackdrop.Visibility = Visibility.Visible;
         _reboundContentSlot.Visibility = Visibility.Visible;
         AttachContentHost(true);
-        DressReboundVisuals();
         _reboundPhase = ReboundPhase.Enter;
 
         var spring = NoticeRebound.Enter(fromW, _targetWidth, speed, _shape.Scale, InwardRoom());
@@ -842,12 +840,12 @@ internal sealed partial class IslandNotice
         double dpi = SliceDpi;
         var edgeColor = EdgeLight().Color;
         var key = (Form, _restIsland.Height, _shape.Shoulder, _shape.TopRadius, _shape.BottomRadius, _k, dpi, _light, edgeColor);
-        if (_sliceGlowKey == key && _sliceShade is not null && _sliceGlow is not null && _sliceEdge is not null) return;
+        if (_sliceGlowKey == key && _sliceShade is not null && _sliceGlow is not null && (_keepBackdrop || _sliceEdge is not null)) return;
         _sliceGlowKey = key;
         var corners = new CornerRadius(_shape.TopRadius, _shape.TopRadius, _shape.BottomRadius, _shape.BottomRadius);
         _sliceShade = ReboundSlices.GetShade(Form, _restIsland.Height, _shape.Shoulder, corners, _k, dpi);
         _sliceGlow = ReboundSlices.GetGlow(Form, _restIsland.Height, _shape.Shoulder, corners, _k, dpi, _light);
-        _sliceEdge = ReboundSlices.GetEdge(Form, _restIsland.Height, _shape.Shoulder, corners, _k, dpi, edgeColor);
+        _sliceEdge = _keepBackdrop ? null : ReboundSlices.GetEdge(Form, _restIsland.Height, _shape.Shoulder, corners, _k, dpi, edgeColor);
         _lastBackdropGeom = default;
     }
 

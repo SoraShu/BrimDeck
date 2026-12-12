@@ -33,17 +33,10 @@ namespace BrimDeck;
 // A level-1 notice whose sender asks for a collapsed part's place (Notice.Slot) leaves the island as it is and draws over that
 // part alone, in the island's material, with the words inside it. It never takes focus.
 //
-// What a frame of the motion costs: the island's shadow, the shade, the backlight, the light along the edge and the indicator's
-// bloom are each drawn once and kept as a picture (Layer), blur included; a frame only changes how strongly they show (Paint).
-// The island itself keeps its drawing too. Only what the liquid moves is drawn again every frame: the stretches of the outline
-// that stand out with their beads (DrawParts) and, while the light flashes, the light along the edge that follows them, both
-// from as few of the outline's points as the ripples need (Sample); or the indicator's thread, and that only while the liquid
-// moves it or its color changes. Redrawn whole every frame, a long island (about 1800 outline points, nine strokes for the
-// edge's light and three blurs) missed about one frame in five at 165 Hz.
-//
-// A frame's drawings go straight into their layers (Layer.DrawNow), with each figure's points handed over whole, and the frames
-// end as soon as the shape is at rest and the light has faded (IslandLiquid.Settled). What is left is mostly what WPF itself
-// takes to run a frame, drawn or not: it evaluates every frame on this thread, whatever the graphics card does afterwards.
+// The spring and liquid share a sliced background. On an opaque, solid island the moving rim, edge light and beads
+// share one device-resolution buffer (IslandNotice.Liquid.cs). Materials requiring WPF brushes use DrawParts and
+// DrawEdgeLight with the same ripple model. The indicator has its own bloom and droplets. NoticeFrameClock limits
+// only the notification steps on fast displays. The clocks stop when the last ripple and the light have settled.
 internal sealed partial class IslandNotice : Window
 {
     protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new TitledWindowPeer(this);
@@ -276,7 +269,12 @@ internal sealed partial class IslandNotice : Window
             Dress();
             if (_enterPicture is { } picture) { if (_reboundUsed) ShowIslandPicture(picture); else ClearReturnSnapshot(); }
             _enterPicture = null;
-            if (_reboundUsed && Played == NoticeEffect.ReboundGlow) EnsureReboundGlowSlices();
+            if (_reboundUsed && Played == NoticeEffect.ReboundGlow)
+            {
+                var light = Light();
+                if (light != _light) { _light = light; Relight(); }
+                EnsureReboundGlowSlices();
+            }
             if (!continuing) _stage.Opacity = 1;
             if (!IsVisible) Show();
             // Layout has already placed the visible window. Reordering it in the middle of a
@@ -450,6 +448,7 @@ internal sealed partial class IslandNotice : Window
         _still = null; _rest = null; _restRim = null; _sampled = null;
         _outs = []; _at = []; _normal = []; _out = []; _edgeLine = [];
         _kept.Clear(); _run.Clear();
+        _overlay = null; _movingModel = null;
     }
 
     // A layered window keeps its last picture while hidden and shows it for a frame when shown again: emptied first, then hidden.
@@ -639,13 +638,21 @@ internal sealed partial class IslandNotice : Window
         var upright = mirrored ? FlipY : Transform.Identity;
         _content.RenderTransform = upright; _buttons.RenderTransform = upright;
         Place(bounds, scale);
-        // Keep the spring's cached surface for a full-width handoff. Rebuilding the shadow
-        // and blurred light across several monitors stalls the first frames of the liquid.
-        _keepBackdrop = preserveWidth && !rebound && slotPart is null && Form != IslandForm.Line;
+        // Liquid uses the same cached caps and light as the spring, including on
+        // handoff. This avoids full-width software blur surfaces on every display.
+        _keepBackdrop = !rebound && slotPart is null && Form != IslandForm.Line
+            && (preserveWidth || MotionAllowed && Played is (NoticeEffect.Liquid or NoticeEffect.LiquidOnly));
         SetLiquidLayersActive(!rebound);
         if (!rebound)
             foreach (var layer in Layers) { layer.Width = stage.Width; layer.Height = stage.Height; }
         _part = !rebound && PartOf(_item) is { } part ? new Rect(part.X - stage.X, part.Y - stage.Y, part.Width, part.Height) : null;
+        if (rebound || _keepBackdrop)
+        {
+            _reboundBackdrop.Width = stage.Width;
+            _reboundBackdrop.Height = stage.Height;
+            _reboundBackdrop.Visibility = Visibility.Visible;
+            _reboundShadowOpacity = _deck.IslandCovered ? 1 : 0;
+        }
         if (rebound)
         {
             double tx = _cx - _targetWidth / 2;
@@ -661,12 +668,6 @@ internal sealed partial class IslandNotice : Window
             _reboundContentSlot.Width = _targetWidth;
             _reboundContentSlot.Height = _restIsland.Height;
             _reboundContentSlot.Visibility = Visibility.Visible;
-            Canvas.SetLeft(_reboundBackdrop, 0);
-            Canvas.SetTop(_reboundBackdrop, 0);
-            _reboundBackdrop.Width = stage.Width;
-            _reboundBackdrop.Height = stage.Height;
-            _reboundBackdrop.Visibility = Visibility.Visible;
-            _reboundShadowOpacity = _deck.IslandCovered ? 1 : 0;
             _shadow.Shown = 0;
             UpdateReboundClips(_currentWidth);
         }
@@ -839,7 +840,7 @@ internal sealed partial class IslandNotice : Window
     internal void KeepAt(double scale)
     {
         double nextDpi = scale * MainWindow.SystemScale;
-        if (Math.Abs(_sliceDpi - nextDpi) > 1e-4) { _sliceDpi = nextDpi; ClearReboundSlices(); if (_reboundUsed) { DressReboundVisuals(); RedrawReboundBackdrop(force: true); } }
+        if (Math.Abs(_sliceDpi - nextDpi) > 1e-4) { _sliceDpi = nextDpi; ClearReboundSlices(); if (_reboundUsed || _keepBackdrop) { DressReboundVisuals(); RedrawReboundBackdrop(force: true); } }
         if (!_reboundUsed) foreach (var layer in Layers) layer.Fit(nextDpi, _stageRect.Width, _stageRect.Height);
     }
 
@@ -891,6 +892,17 @@ internal sealed partial class IslandNotice : Window
 
     private Rect BaseRect => _reboundUsed ? _restIsland : _island;
 
+    private (IslandForm Form, double Width, double Height, double Corner, double Shoulder) _movingKey;
+    private IslandLiquid? _movingModel;
+    private IslandLiquid MovingModel()
+    {
+        var box = BaseRect;
+        var key = (Form, box.Width / _k, box.Height / _k, _shape.BottomRadius / _k, _shape.Shoulder / _k);
+        if (_movingModel is not null && _movingKey == key) return _movingModel;
+        _movingKey = key;
+        return _movingModel = Model(true);
+    }
+
     private IslandLiquid Model(bool liquid, double? widthOverride = null)
     {
         var form = Form;
@@ -937,17 +949,23 @@ internal sealed partial class IslandNotice : Window
 
         // Without the liquid the model keeps the island's shape and only times the backlight (the indicator: its breathing).
         bool liquid = effect is NoticeEffect.Liquid or NoticeEffect.LiquidOnly;
-        _liquid = Model(liquid);
+        _liquid = liquid ? MovingModel() : Still;
         // The frames end once the shape is at rest again and the light has faded: the model's whole length (Total) leaves a
         // fifth of a second after the last ripple in which every frame would draw nothing.
         double litLen = effect == NoticeEffect.LiquidOnly ? 0 : NoticeLevels.EffectLength(effect == NoticeEffect.Brighten ? effect : NoticeEffect.Glow, Form);
         _length = (liquid ? Math.Max(_liquid.Settled, litLen) : litLen) + .05;
         // The other monitors may still be switching layers. Time the effect from its first frame.
         _start = double.NaN; _t = 0;
-        Motion.Start(_parts, Step);
+        NoticeFrameClock.Start(_parts, Step);
         if (_item is { Persistent: true }) { _replay.Interval = AttentionCoordinator.PersistentReplay; _replay.Start(); }
         // Another notice waits for this one's motion to have played (AttentionCoordinator.Playing).
         if (_item is { IsNotice: true }) Center.Playing(_deck, TimeSpan.FromSeconds(_length / Pace + Rest));
+    }
+
+    internal const int FrameLimit = 120;
+    internal static void LimitFrames(Timeline animation)
+    {
+        if (Motion.FrameRate > FrameLimit) Timeline.SetDesiredFrameRate(animation, FrameLimit);
     }
 
     // One display frame of the motion; false once it has played.
@@ -1038,14 +1056,21 @@ internal sealed partial class IslandNotice : Window
             _glowWide.Shown = _glowCore.Shown = glow;
             _shade.Shown = shade;
         }
+        bool overlay = PaintOverlay(glow);
+        if (!overlay && _drawingOverlay)
+        {
+            _drawingOverlay = false;
+            _parts.DrawNow();
+        }
         bool edgeLiquid = _liquid is { Liquid: true };
         // Disable offscreen BitmapCache on _edge during liquid motion so it is not re-rasterized to a GPU texture every frame.
         _edge.SetCacheAllowed(!edgeLiquid);
-        _edge.Shown = glow > 0 ? glow * EdgeLight().Strength : 0;
+        _edge.Shown = !overlay && glow > 0 ? glow * EdgeLight().Strength : 0;
         // The light along the edge follows the liquid while it shows. What a frame draws is drawn at once (Layer.DrawNow), not
         // left to the next layout pass.
-        if (glow > 0 && edgeLiquid) _edge.DrawNow();
+        if (!overlay && glow > 0 && edgeLiquid) _edge.DrawNow();
         _bloomWide.Shown = breath * .55; _bloomMiddle.Shown = breath * .6; _bloomSmall.Shown = breath * .8;
+        if (overlay) return;
         if (line) PaintLine();
         else if (_liquid is { Liquid: true } || _partsDrawn) { _parts.DrawNow(); _beads.DrawNow(); }
     }
@@ -1358,6 +1383,7 @@ internal sealed partial class IslandNotice : Window
     private void DrawParts(DrawingContext drawing)
     {
         _partsDrawn = false;
+        if (_drawingOverlay && _overlay is not null) { _overlay.Draw(drawing, _island); return; }
         if (_liquid is not { Liquid: true } || Form == IslandForm.Line || _part is not null) return;
         Sample();
         // A see-through surface drawn twice would show darker: there the stretch begins at the edge itself.
@@ -1409,7 +1435,7 @@ internal sealed partial class IslandNotice : Window
     // The beads that trail some ripples, in the island's own color, over the light along its edge.
     private void DrawBeads(DrawingContext drawing)
     {
-        if (_liquid is not { Liquid: true } liquid || Form == IslandForm.Line || _part is not null) return;
+        if (_drawingOverlay || _liquid is not { Liquid: true } liquid || Form == IslandForm.Line || _part is not null) return;
         liquid.Beads(_t, _circles);
         if (_circles.Count == 0) return;
         var beads = new StreamGeometry { FillRule = FillRule.Nonzero };
@@ -1686,6 +1712,7 @@ internal sealed partial class IslandNotice : Window
             if (stopped) return;
             if (atEnd) { atEnd = false; move.X = 0; hold.Start(); return; }
             var carry = new DoubleAnimation(0, -travel, TimeSpan.FromSeconds(Math.Max(.01, seconds))) { FillBehavior = FillBehavior.Stop };
+            LimitFrames(carry);
             carry.Completed += (_, _) => { if (stopped) return; atEnd = true; hold.Start(); };
             // The words' place once the animation is over, set before it starts: they stay there when it ends.
             move.X = -travel;
@@ -1904,6 +1931,7 @@ internal sealed partial class IslandNotice : Window
     private static DoubleAnimation Fade(double to, double milliseconds, Action? completed = null)
     {
         var animation = new DoubleAnimation(to, TimeSpan.FromMilliseconds(Math.Max(1, milliseconds))) { EasingFunction = Soft.Out };
+        LimitFrames(animation);
         if (completed is not null) animation.Completed += (_, _) => completed();
         return animation;
     }
