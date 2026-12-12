@@ -12,6 +12,8 @@ namespace BrimDeck.Native;
 
 public sealed class DesktopSources(MiMoAccount? mimo = null, DoubaoQuotaAccount? doubaoQuota = null) : IDesktopSources
 {
+    private readonly DesktopDataDirectories _directories = new();
+    public string? UserDataDirectory(string application) => _directories.Find(application);
     public string? ReadMiMoSession() => mimo?.Read();
     public void SaveMiMoSession(string session) => mimo?.Save(session);
     public string? ReadDoubaoQuotaSession(ProviderId id) => doubaoQuota?.Read(id);

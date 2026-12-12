@@ -4,6 +4,10 @@ BrimDeck 仅读取应用已有的登录状态与用量记录，不会修改、�
 
 ## 读取的数据
 
+下表列出默认位置。同步 TRAE、Cursor、千问办公、QwenWork 或 Grok Bot 时，BrimDeck 会在当前 Windows 会话中检查对应应用的启动参数，识别 `--user-data-dir` 指定的本地绝对路径。BrimDeck 只在内存中缓存识别出的目录和进程编号，不保存完整命令行。应用退出或同时使用多个无法区分的目录时，BrimDeck 按环境变量或默认目录查找。
+
+TRAE 和 Cursor 支持 `VSCODE_APPDATA`，Grok Bot 支持 `SAND_USER_DATA_DIR`。BrimDeck 只能读取自己启动时继承的环境变量。ZCode 的会话数据库也可由 `ZCODE_SESSION_DB_PATH`、`ZCODE_SESSION_DB` 或 `cli\config.json` 中的 `storage.sessionDbPath` 指定。
+
 | 工具 | 配额 | Token 用量与费用 |
 | --- | --- | --- |
 | Claude | 读取 Claude Code 的登录（`%USERPROFILE%\.claude\.credentials.json`），不可用时改用 Claude 桌面版的登录，向 Anthropic 查询账户用量。账户同时属于多个组织（例如个人 Pro 与 Team）时，用桌面版为各组织保存的登录分别查询。每一行可以单独关闭"联网获取额度"：关闭的行不读取登录、不联网，只显示 Claude 桌面版在本机记录的额度（`plan-usage-history.json`） | 读取 Claude Code 的本地会话记录（`projects\**\*.jsonl`），不含 Claude 桌面版的普通聊天 |

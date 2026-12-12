@@ -4,6 +4,10 @@ BrimDeck reads only the sign-in state and usage records that apps already keep. 
 
 ## Data read
 
+The table lists default locations. When syncing TRAE, Cursor, QwenWork CN, QwenWork or Grok Bot, BrimDeck checks the app’s startup arguments in the current Windows session for an absolute local path passed to `--user-data-dir`. It caches the directory and process IDs in memory and discards the command line. When the app is closed or several profiles cannot be distinguished, BrimDeck uses environment variables or the default location.
+
+TRAE and Cursor support `VSCODE_APPDATA`. Grok Bot supports `SAND_USER_DATA_DIR`. BrimDeck sees the environment variables it inherits at startup. ZCode can also specify its session database through `ZCODE_SESSION_DB_PATH`, `ZCODE_SESSION_DB` or `storage.sessionDbPath` in `cli\config.json`.
+
 | Tool | Quota | Tokens and cost |
 | --- | --- | --- |
 | Claude | Reads the Claude Code sign-in (`%USERPROFILE%\.claude\.credentials.json`), or the Claude desktop app's sign-in when that is unavailable, and asks Anthropic for the account usage. When the account belongs to several organizations (a personal Pro and a Team, for example), each is asked with the sign-in the desktop app keeps for it. Each row can turn off "Fetch quota online": such a row reads no sign-in and sends nothing, and shows only the quota the Claude desktop app recorded on this PC (`plan-usage-history.json`) | Reads the local Claude Code session records (`projects\**\*.jsonl`); regular chats in the Claude desktop app are not included |
