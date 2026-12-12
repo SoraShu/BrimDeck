@@ -9,6 +9,10 @@ using BrimDeck.Native;
 
 namespace BrimDeck;
 
+// Most changes can affect the panel geometry. A setting confined to one page need not
+// resize the layered window or replace the collapsed row and its running animations.
+internal enum DeckRefresh { All, MusicPage, InstrumentalTitle, Clipboard, Notices, AgentStrip, None }
+
 public partial class App : Application
 {
     public App() => InputInk.Register();
@@ -358,7 +362,8 @@ public partial class App : Application
         _settingsWindow.FrontDialog();
         _ = notes ? _settingsWindow.ShowReleaseNotesAsync() : update ? _settingsWindow.ShowUpdateNoticeAsync() : _settingsWindow.CheckUpdatesOnOpenAsync();
     }
-    public void UpdateSettings(DeckSettings settings)
+    public void UpdateSettings(DeckSettings settings) => UpdateSettings(settings, DeckRefresh.All);
+    internal void UpdateSettings(DeckSettings settings, DeckRefresh refresh)
     {
         foreach (var previous in Settings.Apps)
         {
@@ -424,7 +429,9 @@ public partial class App : Application
         ClipboardSync.Apply();
         // A panel whose collapsed row changes asks again as it is built (PresentMonitor).
         UpdateMonitorExtras();
-        ApplyToDecks(styles);
+        if (refresh == DeckRefresh.All) ApplyToDecks(styles);
+        else if (refresh != DeckRefresh.None)
+            foreach (var deck in Decks.ToList()) deck.RefreshPageSettings(refresh);
         Notices.ApplySettings();
         Mail.ApplySettings();
         // The planner's to-dos left on earlier days move to today once the setting says so (AgendaCenter.ApplySettings).

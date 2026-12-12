@@ -435,6 +435,36 @@ public partial class MainWindow : Window
         ClockLabel.Text = now.ToString("HH:mm");
         if (_compactClock is not null) _compactClock.Time = now;
     }
+    internal void RefreshPageSettings(DeckRefresh refresh)
+    {
+        if (refresh == DeckRefresh.MusicPage)
+        {
+            // Lyrics may still be needed by the collapsed row when hidden on the page.
+            _musicRenderKey = "";
+            UpdateLyrics();
+            if (IsMusicPage && _expanded) RenderMusic();
+            else _musicStale = true;
+        }
+        else if (refresh == DeckRefresh.InstrumentalTitle)
+        {
+            if (CompactLyrics && _lyrics.Instrumental) RenderCompact();
+        }
+        else if (refresh == DeckRefresh.Notices)
+        {
+            // NoticeCenter.ApplySettings raises Changed for the list, badge and collapsed summary.
+            NoticesLayoutChanged();
+        }
+        else if (refresh == DeckRefresh.AgentStrip)
+        {
+            if (AgentStripKey(AgentStripContent()) != _agentStripShown) RenderCompact();
+        }
+        else if (refresh == DeckRefresh.Clipboard)
+        {
+            if (IsShelfPage && _expanded && !_preview) RenderShelf();
+            else _shelfStale = true;
+        }
+    }
+
     public void ApplySettings() => ApplySettings(false);
     // animatePage also animates the collapsed shape, which is how a screen-context change (maximized window, full screen)
     // moves between the notch, the capsule and the indicator. pageOnly: only the page changed (ShowPage); the collapsed row does not
