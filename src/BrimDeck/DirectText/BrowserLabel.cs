@@ -287,6 +287,20 @@ public sealed class BrowserLabel : TextBlock
     private static bool HasBitmap(Drawing drawing) => drawing is ImageDrawing ||
         drawing is DrawingGroup group && group.Children.Any(HasBitmap);
 
+    // A small control changed only its backdrop. Recheck its own labels without
+    // waiting for the dispatcher's settled-layout pass or repainting other rows.
+    internal static void RefreshBackground(Visual root)
+    {
+        if (root is UIElement { IsVisible: false }) return;
+        if (root is BrowserLabel label)
+        {
+            if (label.IsLoaded && label._painted) label.Refresh();
+            return;
+        }
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            if (VisualTreeHelper.GetChild(root, i) is Visual child) RefreshBackground(child);
+    }
+
     private void Refresh(Dictionary<Visual, Rect>? siblingBounds = null)
     {
         if (RenderSize.Width <= 0 || RenderSize.Height <= 0) return;

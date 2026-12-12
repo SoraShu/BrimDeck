@@ -65,9 +65,60 @@ internal static class TextPlacementChecks
             mover.Visibility = Visibility.Visible;
             Settle();
             Check("a hidden text moved to a new phase is drawn again once shown", probe.Renders > renders);
+
+            CheckBackdrops(window, Check);
         }
         finally { window.Close(); }
         return failures == 0 ? 0 : 1;
+    }
+
+    private static void CheckBackdrops(Window window, Action<string, bool> check)
+    {
+        var look = PanelTheme.Main;
+        var mail = AgendaDraw.Label("邮箱", 12, look.Primary);
+        var apps = AgendaDraw.Label("应用", 12, look.Secondary);
+        Button Segment(InkCentredText label, bool on) =>
+            AgendaDraw.Segment(look, label, label.Text.Text, on, () => { }, _ => { }, 24, new Thickness(8, 0, 8, 0));
+        var track = AgendaDraw.Segments(look, [Segment(apps, false), Segment(mail, true)], 1, null, false, fit: true);
+        track.HorizontalAlignment = HorizontalAlignment.Right;
+        track.VerticalAlignment = VerticalAlignment.Top;
+        var glow = new Border { Width = 30, Height = 52, Background = Brushes.Blue, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+        var page = new Grid { Children = { glow, new Border { Background = Brushes.Gray, Margin = new Thickness(0, 60, 0, 0) } } };
+        var root = new Grid { Background = Brushes.Black, Children = { new Grid { Children = { page } }, track } };
+        window.Content = root;
+        Settle();
+        var selected = TextSurface.Behind(mail.Text);
+        check("the chosen and idle labels see distinct solid backgrounds above a two-column page",
+            selected.HasValue && TextSurface.Behind(apps.Text) is { } other && selected != other);
+        glow.HorizontalAlignment = HorizontalAlignment.Right;
+        Settle();
+        check("real overlapping artwork still uses grayscale", TextSurface.Behind(mail.Text) == null);
+        glow.Visibility = Visibility.Collapsed;
+        root.Opacity = .7;
+        Settle();
+        check("a translucent switch stays grayscale", TextSurface.Behind(mail.Text) == null);
+
+        var list = new ViewportStack { Margin = new Thickness(0, 0, 0, 24) };
+        for (int i = 0; i < 6; i++)
+        {
+            var words = new NoticeRowTexts();
+            words.Children.Add(UI.Fixed("排查问题原因", 12.5, NoticeLines.RowTitleLine, look.Primary, FontWeights.SemiBold));
+            words.Children.Add(UI.Fixed("刚刚", 11, NoticeLines.RowTitleLine, look.Tertiary));
+            words.Children.Add(UI.Fixed("运行中", 12, NoticeLines.RowPreviewLine, look.Secondary));
+            list.Children.Add(new Border { Child = words, Padding = new Thickness(7) });
+        }
+        var scroll = new ScrollViewer { Content = list, Height = 100, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
+        NoticeFade.Rows(scroll, list, 24);
+        window.Content = new Border { Background = Brushes.Black, Child = scroll };
+        Settle();
+        bool Solid(int index) => ((NoticeRowTexts)((Border)list.Children[index]).Child).Children.Cast<Visual>().All(label => TextSurface.Behind(label) != null);
+        check("the bottom fade leaves the title, time and preview above it on a solid background", Solid(0) && !Solid(1));
+        scroll.ScrollToVerticalOffset(50);
+        Settle();
+        check("scrolling a faded row up restores its backdrop", Solid(1) && !Solid(2));
+        scroll.ScrollToEnd();
+        Settle();
+        check("the last row is clear at the end of the list", Solid(5) && list.Children.Cast<UIElement>().All(row => row.OpacityMask == null));
     }
 
     private static void Settle()

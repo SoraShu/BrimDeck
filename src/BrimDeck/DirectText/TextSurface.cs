@@ -19,6 +19,42 @@ internal static class TextSurface
         matrix.Translate(offset.X, offset.Y);
     }
 
+    private static Rect Bounds(Visual child, Dictionary<Visual, Rect>? cache)
+    {
+        if (cache != null && cache.TryGetValue(child, out var bounds)) return bounds;
+        bounds = VisualTreeHelper.GetDescendantBounds(child);
+        if (cache != null) cache[child] = bounds;
+        return bounds;
+    }
+
+    // A page's combined bounds can reach the toolbar even where there is no artwork:
+    // the glow on the left extends upwards, while the list on the right starts below it.
+    // Check those two levels separately, retaining the conservative answer for any
+    // actual overlap, effect or painted container.
+    private static bool GridClear(Visual visual, Rect area, int depth, Dictionary<Visual, Rect>? cache)
+    {
+        if (depth == 0 || visual is not Grid { Background: null, Effect: null, ShowGridLines: false } ||
+            visual.GetType() != typeof(Grid) || !VisualTreeHelper.GetContentBounds(visual).IsEmpty) return false;
+        var placement = Matrix.Identity;
+        AppendPlacement(ref placement, visual);
+        if (!placement.HasInverse) return false;
+        placement.Invert();
+        area.Transform(placement);
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(visual); i++)
+        {
+            var child = (Visual)VisualTreeHelper.GetChild(visual, i);
+            if (child is UIElement { Visibility: not Visibility.Visible }) continue;
+            if (child is UIElement { Effect: not null }) return false;
+            var bounds = Bounds(child, cache);
+            if (bounds.IsEmpty) continue;
+            var matrix = Matrix.Identity;
+            AppendPlacement(ref matrix, child);
+            bounds.Transform(matrix);
+            if (area.IntersectsWith(bounds) && !GridClear(child, area, depth - 1, cache)) return false;
+        }
+        return true;
+    }
+
     // A previous sibling can paint behind this line (album art, a moving capsule, a chart).
     // Only use LCD coverage when the visual path proves there is a plain opaque fill beneath it.
     internal static Color? Behind(Visual owner, Dictionary<Visual, Rect>? siblingBounds = null)
@@ -69,18 +105,14 @@ internal static class TextSurface
                     if (area.IsEmpty) return null;
                     // A sibling clipped to its RenderSize with no effect cannot paint outside that box: if our area
                     // does not touch it, skip the expensive GetDescendantBounds walk over its visual subtree.
-                    if (other is FrameworkElement clipped && clipped.ClipToBounds && clipped.Effect is null && VisualTreeHelper.GetClip(other) is null)
+                    if (other is FrameworkElement { ClipToBounds: true, Effect: null } clipped)
                     {
                         var siblingMatrix = Matrix.Identity;
                         AppendPlacement(ref siblingMatrix, other);
-                        var clipBox = Rect.Transform(new Rect(clipped.RenderSize), siblingMatrix);
+                        var clipBox = Rect.Transform(VisualTreeHelper.GetClip(other)?.Bounds ?? new Rect(clipped.RenderSize), siblingMatrix);
                         if (!area.IntersectsWith(clipBox)) continue;
                     }
-                    if (siblingBounds == null || !siblingBounds.TryGetValue(other, out var bounds))
-                    {
-                        bounds = VisualTreeHelper.GetDescendantBounds(other);
-                        if (siblingBounds != null) siblingBounds[other] = bounds;
-                    }
+                    var bounds = Bounds(other, siblingBounds);
                     if (bounds.IsEmpty) continue;
                     if (other is UIElement { Effect: not null })
                         bounds = other.TransformToAncestor(node).TransformBounds(bounds);
@@ -90,7 +122,7 @@ internal static class TextSurface
                         AppendPlacement(ref sibling, other);
                         bounds = Rect.Transform(bounds, sibling);
                     }
-                    if (area.IntersectsWith(bounds)) return null;
+                    if (area.IntersectsWith(bounds) && !GridClear(other, area, 2, siblingBounds)) return null;
                 }
             }
             if (node == baseLayer) break;

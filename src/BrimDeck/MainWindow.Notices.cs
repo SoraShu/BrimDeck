@@ -947,6 +947,8 @@ public partial class MainWindow
         bool focused = row.IsKeyboardFocused;
         ForgetPageParts(row);
         var (rebuilt, select, retime) = Row(notice, now, RowSelected(notice));
+        // Replacing a fixed-height row does not raise ScrollChanged or SizeChanged.
+        rebuilt.OpacityMask = row.OpacityMask;
         int at = list.Children.IndexOf(row);
         list.Children.RemoveAt(at);
         list.Children.Insert(at, rebuilt);
@@ -2064,7 +2066,7 @@ public partial class MainWindow
         };
         // The list fades out at its foot into the panel, by a mask that is the same on every material (NoticeFade); the free
         // space under the last row is as high as the fade.
-        NoticeFade.Foot(scroll, FadeHeight);
+        NoticeFade.Rows(scroll, list, FadeHeight);
         column.Children.Add(scroll);
         return border;
     }
@@ -2288,6 +2290,7 @@ public partial class MainWindow
             bin.Background = bin.IsMouseOver ? UI.Brush(PanelTheme.Hex("pressed")) : Brushes.Transparent;
             binGlyph.Stroke = UI.Brush(bin.IsMouseOver ? UI.Primary : UI.Secondary);
             texts.EndRoom = shown ? BinRoom : 0;
+            BrowserLabel.RefreshBackground(texts);
         }
         Paint();
         bin.MouseEnter += (_, _) =>
