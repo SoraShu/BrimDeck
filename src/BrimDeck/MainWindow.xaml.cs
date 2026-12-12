@@ -416,7 +416,7 @@ public partial class MainWindow : Window
         bool passIdle = ClickThrough && !_expanded && _app.DropHelper is null && !_moveArmed;
         bool run = _trackPointer && !IsSuppressed && !DisplayPower.Unseen && !passIdle && !(_preview && _previewExpanded);
         if (run && !_pointerTrack.IsEnabled) { _pointerTrack.Interval = TimeSpan.FromMilliseconds(TrackNear); _pointerTrack.Start(); }
-        else if (!run && _pointerTrack.IsEnabled) { _pointerTrack.Stop(); HideHoverFrame(); }
+        else if (!run && _pointerTrack.IsEnabled) { _pointerTrack.Stop(); HideHoverFrame(); _noticeWindow?.TrackHoverGap(null); }
     }
     // Called from App when the display goes off or on, or the session locks or unlocks (DisplayPower.Unseen): pause/resume
     // pointer polling and background usage sync.
@@ -1438,7 +1438,7 @@ public partial class MainWindow : Window
         // Move mode: the panel does not open (MainWindow.Move.cs).
         if (_moveArmed) { HideHoverFrame(); PassAroundSurface(false); TrackMove(cursor); return; }
         // Mouse pass-through: hovering does nothing (MainWindow.ClickThrough.cs).
-        if (IgnorePointer()) { HideHoverFrame(); PassAroundSurface(false); return; }
+        if (IgnorePointer()) { HideHoverFrame(); PassAroundSurface(false); _noticeWindow?.TrackHoverGap(null); return; }
         var area = CompactHoverScreenRect();
         if (area.IsEmpty) { HideHoverFrame(); return; }
         // The surface's ends resize it (MainWindow.Resize.cs); pointing there does not open the panel.
@@ -1493,7 +1493,13 @@ public partial class MainWindow : Window
         }
         // A notice over the island takes the pointer itself (IslandNotice); the panel only keeps track, so that a notice ending
         // under a resting pointer does not open the panel.
-        if (NoticeCovering) { _cursorInCompact = inCompact; if (_pointerInside) PointerChanged(false); return; }
+        if (NoticeCovering)
+        {
+            _cursorInCompact = inCompact;
+            if (_pointerInside) PointerChanged(false);
+            _noticeWindow?.TrackHoverGap(_app.WindowDrags.Active ? null : cursor);
+            return;
+        }
         // A window dragged to the top of the screen for Snap Layouts passes the surface. Neither the drag nor the release
         // there counts as an entry: the panel opens only once the pointer has left the area and come back.
         _dragHold = _app.WindowDrags.Active || _dragHold && inCompact;

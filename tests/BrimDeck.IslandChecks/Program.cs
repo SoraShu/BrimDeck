@@ -92,10 +92,62 @@ internal static class Checks
             clip.Invoke(window, [rest.Width]);
             if (row.Clip is not null || row.Width != rest.Width) return Fail("the settled row must be fully visible");
             Console.WriteLine("PASS: the returning row keeps its width and is clipped from the first fade frame until it fits");
+            CheckNoticeGap(window, deck, shape);
             window.Close();
+            CheckMotionHandoff();
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+
+    private static void CheckNoticeGap(IslandNotice window, MainWindow deck, CollapsedShape shape)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        void SetField(string name, object value) => typeof(IslandNotice).GetField(name, flags)!.SetValue(window, value);
+        var gap = typeof(IslandNotice).GetMethod("InHoverGap", flags)!;
+        bool Inside(double x, double y) => (bool)gap.Invoke(window, [new System.Windows.Point(x, y)])!;
+        void Place(double top)
+        {
+            var capsule = shape with { Surface = new DipRect(100, top, 400, 32) };
+            Set(deck, "Collapsed", capsule);
+            SetField("_shape", capsule);
+            SetField("_stageRect", new System.Windows.Rect(80, 0, 440, 64));
+            SetField("_restIsland", new System.Windows.Rect(20, top, 400, 32));
+            SetField("_island", new System.Windows.Rect(20, top, 400, 32));
+        }
+        Place(5);
+        if (!Inside(40, 0) || !Inside(220, 4) || Inside(220, 5) || Inside(220, -1))
+            throw new InvalidOperationException("the notice should bridge exactly the capsule's gap");
+        SetField("_reboundUsed", true);
+        SetField("_cx", 220d);
+        SetField("_drawnWidth", 120d);
+        if (Inside(40, 0) || !Inside(160, 0) || !Inside(279, 4) || Inside(280, 0))
+            throw new InvalidOperationException("the hover gap must follow the live rebound width");
+        Place(CollapsedHover.BridgeMaxGap + 1);
+        if (Inside(220, 4)) throw new InvalidOperationException("a lowered notice should leave the gap alone");
+        Console.WriteLine("PASS: the notice bridges the capsule gap only across its current width");
+    }
+
+    private static void CheckMotionHandoff()
+    {
+        // Resizing any of the notice windows can raise Rendering in the middle of a step.
+        var tick = typeof(Motion).GetMethod("Tick", BindingFlags.Static | BindingFlags.NonPublic)!;
+        void Frame() => tick.Invoke(null, [null, EventArgs.Empty]);
+        int outgoing = 0, incoming = 0;
+        Motion.Start(new System.Windows.Controls.Border(), _ =>
+        {
+            if (++outgoing == 1)
+            {
+                Motion.Start(new System.Windows.Controls.Border(), _ => { incoming++; return false; });
+                Frame();
+            }
+            return false;
+        });
+        Frame();
+        if (outgoing != 1 || incoming != 0) throw new InvalidOperationException("nested rendering advanced a motion twice");
+        Frame();
+        if (incoming != 1) throw new InvalidOperationException("the new motion was lost on handoff");
+        Console.WriteLine("PASS: a nested render cannot remove the next notice's motion");
     }
 
     private static void Set(object target, string property, object value)

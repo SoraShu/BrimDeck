@@ -93,7 +93,8 @@ internal sealed partial class IslandNotice
         _reboundBackdrop.IsHitTestVisible = false;
         _reboundBackdrop.Visibility = Visibility.Collapsed;
         RenderOptions.SetBitmapScalingMode(_reboundBackdrop, BitmapScalingMode.NearestNeighbor);
-        _stage.Children.Add(_reboundBackdrop);
+        // Liquid ripples and the moving edge can continue over the resting rebound surface.
+        _stage.Children.Insert(_stage.Children.IndexOf(_parts.Element), _reboundBackdrop);
         _stage.Children.Add(_reboundContentSlot);
         _stage.Children.Add(_returnImage);
     }
@@ -708,7 +709,13 @@ internal sealed partial class IslandNotice
 
     private void UpdateReboundLayout()
     {
-        if (!UsesRebound(Played, PartOf(_item) is not null)) { Present(_item!); return; }
+        if (!UsesRebound(Played, PartOf(_item) is not null))
+        {
+            // A refresh during SpringBackForNext is already reflected in _item. Its callback
+            // builds the latest content, so do not restart the return for each update.
+            if (_reboundPhase != ReboundPhase.Exit) Present(_item!);
+            return;
+        }
         var (_, _, scale) = WindowsHost.MonitorScreen(_deck.HotkeyMonitor) ?? WindowsHost.PrimaryScreen();
         var monitor = _deck.MonitorBoundsDip;
         double before = _targetWidth;
@@ -766,7 +773,8 @@ internal sealed partial class IslandNotice
         // Mirror the entrance: fade the fixed-size row in while the notice fades out. If interrupted
         // on the way in, continue from the opacity already on screen.
         double back = _returnImage.Opacity;
-        var picture = _deck.CaptureCompactSnapshot(_dpi);
+        // A queued replacement takes this window in the same dispatch, without revealing the row.
+        var picture = Center.Attention.Current(_deck.NoticeLane) is null ? _deck.CaptureCompactSnapshot(_dpi) : null;
         if (picture is not null)
         {
             ShowIslandPicture(picture);
@@ -810,13 +818,19 @@ internal sealed partial class IslandNotice
             _glowFadeT = 0;
             _glowFadingOut = true;
         }
-        FadeOnFrames(_content, content0, 0, NoticeRebound.ExitFadeSeconds, 0, CubicInOutEase);
+        // Keep the outgoing words visible until the replacement is ready.
+        double handoffOpacity = Math.Min(content0, .35);
+        FadeOnFrames(_content, content0, handoffOpacity, NoticeRebound.ExitFadeSeconds, 0, CubicInOutEase);
         FadeOnFrames(_buttons, buttons0, 0, Math.Min(0.09, NoticeRebound.ExitFadeSeconds), 0, CubicInOutEase);
-        RunSpring(NoticeRebound.Return(liveW, _restIsland.Width, speed, _shape.Scale), () =>
+        // The next effect needs the resting outline. Reach it as the words fade, without
+        // waiting on an empty island for the overshoot and second leg of a normal return.
+        // If the old spring is still shrinking, do not keep travelling away from the new target.
+        if (speed * (_restIsland.Width - liveW) < 0) speed = 0;
+        RunSpring(new NoticeSpring(liveW, _restIsland.Width, speed, NoticeRebound.ExitFadeSeconds, 0), () =>
         {
             if (generation != _generation || _item is null) return;
             _currentWidth = _restIsland.Width;
-            Begin(true, generation);
+            Begin(true, generation, handoffOpacity);
         });
     }
 
