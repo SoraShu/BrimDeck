@@ -144,8 +144,12 @@ public sealed class WindowsHost : IDisposable
         _timer.Start();
         Poll();
     }
-    private void Poll()
+    // A move lays the panel out at temporary positions. Keep the last context and its app for both
+    // the timer and direct reads from ApplySettings, while still watching the window order.
+    internal Func<bool>? HoldContext { get; init; }
+    internal void Poll()
     {
+        if (HoldContext?.Invoke() == true) { WatchOrder(_window()); return; }
         var taken = _taken;
         var context = DetectNow();
         _taken = null;
@@ -461,6 +465,7 @@ public sealed class WindowsHost : IDisposable
     // The context right now, without raising ContextChanged; a caller applies it itself, for instance at startup.
     public ScreenContext DetectNow()
     {
+        if (HoldContext?.Invoke() == true) return _taken ?? Current;
         var context = Detect(_monitor());
         // A background full screen is answered for by the window behind the foreground one; every other context by the
         // foreground app the detection has just read.

@@ -5,6 +5,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using BrimDeck;
 using BrimDeck.Core;
+using BrimDeck.Native;
 
 // The notice window's warm-up on the real IslandNotice (IslandNotice.Prepare shows the window once, far off screen and transparent,
 // a few seconds after the panel starts, before any island has been laid out). The App and the MainWindow are not started (their
@@ -29,6 +30,7 @@ internal static class Checks
         if (args is ["agent-icons"]) return AgentIconChecks.Run();
         try
         {
+            CheckMoveContext();
             if (MainWindow.CompactHostWidth(1000, 1920, 1920, false, 0) != 1120 ||
                 MainWindow.CompactHostWidth(1056, 1920, 1120, true, 0) != 1120 ||
                 MainWindow.CompactHostWidth(1056.1, 1920, 1120, true, 0) != 1177 ||
@@ -124,6 +126,30 @@ internal static class Checks
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+
+    private static void CheckMoveContext()
+    {
+        bool moving = true;
+        int reads = 0, orders = 0;
+        // No real window belongs to monitor zero. After the move, the first poll must see the desktop.
+        using var host = new WindowsHost(() => IntPtr.Zero, () => IntPtr.Zero, () => null,
+            backgroundWindows: () => false, occupiedArea: () => { reads++; return null; })
+        { HoldContext = () => moving };
+        host.OrderChecked += () => orders++;
+        foreach (var context in new[] { ScreenContext.Occupied, ScreenContext.Borderless })
+        {
+            Set(host, "Current", context);
+            host.Poll();
+            if (host.DetectNow() != context || reads != 0)
+                throw new InvalidOperationException("a timer or dock change rechecked window rules during a move");
+        }
+        if (orders != 2) throw new InvalidOperationException("a move stopped the window order watch");
+        moving = false;
+        host.Poll();
+        if (host.Current != ScreenContext.Desktop || reads != 1)
+            throw new InvalidOperationException("the final position was not checked after a move");
+        Console.WriteLine("PASS: moves hold overlap and full-screen rules until the final position");
     }
 
     private static void CheckBinaryRows()
