@@ -336,9 +336,11 @@ public partial class MainWindow
     private void ShowDropFrame()
     {
         if (_fileFrame is null) return;
+        _fileFrame.Visibility = _dropping ? Visibility.Visible : Visibility.Hidden;
+        if (!_dropping) return;
         var accent = Look.ColorOf("accent");
-        _fileFrame.Fill = _dropping ? new SolidColorBrush(Color.FromArgb(18, accent.R, accent.G, accent.B)) : Brushes.Transparent;
-        _fileFrame.Stroke = _dropping ? new SolidColorBrush(Color.FromArgb(170, accent.R, accent.G, accent.B)) : Brushes.Transparent;
+        _fileFrame.Fill = new SolidColorBrush(Color.FromArgb(18, accent.R, accent.G, accent.B));
+        _fileFrame.Stroke = new SolidColorBrush(Color.FromArgb(170, accent.R, accent.G, accent.B));
     }
     // A list or text with nothing to scroll lets the wheel through to the panel (PanelWheel: the volume or the pages); one that
     // scrolls keeps it. A scroll viewer marks every wheel handled, so this takes the mark back when there is nothing to scroll.
@@ -933,6 +935,7 @@ public partial class MainWindow
         string extension = Shelf.SplitName(file.Name).Extension;
         var stem = Label(file.Name[..^extension.Length], layout.Body, Look.Primary, HorizontalAlignment.Left);
         var ext = Label(extension, layout.Body, Look.Primary, HorizontalAlignment.Left);
+        ext.ClipToBounds = true;
         if (Searching)
         {
             stem.Inlines.Clear(); AddHighlighted(stem.Inlines, file.Name[..^extension.Length], Look.Primary);

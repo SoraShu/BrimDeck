@@ -67,6 +67,8 @@ internal static class TextPlacementChecks
             Check("a hidden text moved to a new phase is drawn again once shown", probe.Renders > renders);
 
             CheckBackdrops(window, Check);
+            CheckEdges(window, Check);
+            CheckGlow(window, Check);
         }
         finally { window.Close(); }
         return failures == 0 ? 0 : 1;
@@ -119,6 +121,72 @@ internal static class TextPlacementChecks
         scroll.ScrollToEnd();
         Settle();
         check("the last row is clear at the end of the list", Solid(5) && list.Children.Cast<UIElement>().All(row => row.OpacityMask == null));
+    }
+
+    private static void CheckEdges(Window window, Action<string, bool> check)
+    {
+        var hover = new Border { Background = Brushes.Blue, Opacity = 0 };
+        var label = new BrowserLabel { Text = "小时", FontSize = 11 };
+        var button = new Grid { Background = Brushes.Black, Children = { hover, label } };
+        window.Content = button;
+        Settle();
+        check("an invisible hover layer does not obscure the theme color", TextSurface.Behind(label) == Colors.Black);
+        hover.Opacity = .5;
+        check("a visible overlay still uses grayscale", TextSurface.Behind(label) == null);
+
+        var rows = new StackPanel();
+        for (int i = 0; i < 8; i++)
+            rows.Children.Add(new BrowserLabel { Text = "19:30", FontSize = 11, Height = 20 });
+        var scroll = new ScrollViewer { Content = rows, Height = 100, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
+        NoticeFade.Foot(scroll, 24);
+        window.Content = new Border { Background = Brushes.Black, Child = scroll };
+        Settle();
+        bool Solid(int row) => TextSurface.Behind(rows.Children[row]) == Colors.Black;
+        check("only the rows crossing the viewer fade use grayscale", Solid(0) && Solid(2) && !Solid(3) && !Solid(4));
+        scroll.ScrollToVerticalOffset(40);
+        Settle();
+        check("a scrolled label regains its solid backdrop above the fade", Solid(3) && Solid(4) && !Solid(5));
+        scroll.ScrollToEnd();
+        Settle();
+        check("the final row regains its backdrop when the viewer mask clears", Solid(7));
+        scroll.OpacityMask = Brushes.Gray;
+        check("an unrecognized mask is never assumed opaque", !Solid(7));
+
+        var columns = new StackPanel { Orientation = Orientation.Horizontal };
+        for (int i = 0; i < 6; i++) columns.Children.Add(new BrowserLabel { Text = "文件", Width = 40 });
+        var across = new ScrollViewer { Width = 200, Content = columns, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        var mask = new LinearGradientBrush(new GradientStopCollection
+        {
+            new(Colors.Transparent, 0), new(Colors.Black, .08), new(Colors.Black, .9), new(Colors.Transparent, 1)
+        }, new Point(), new Point(1, 0));
+        across.OpacityMask = mask;
+        window.Content = new Border { Background = Brushes.Black, Child = across };
+        Settle();
+        bool Clear(int i) => TextSurface.Behind(columns.Children[i]) == Colors.Black;
+        check("horizontal fades protect both edges while keeping the middle clear", !Clear(0) && Clear(2) && !Clear(4));
+        mask.RelativeTransform = new TranslateTransform(.5, 0);
+        check("a transformed gradient is not a plain edge fade", !Clear(2));
+    }
+
+    private static void CheckGlow(Window window, Action<string, bool> check)
+    {
+        var glow = new TextGlow(new Rect(-20, -10, 160, 100), Color.FromArgb(64, 255, 0, 0), [(0, 1), (1, 0)]);
+        var label = new BrowserLabel { Text = "今天", FontSize = 15, Margin = new Thickness(10, 10, 0, 0) };
+        var root = new Grid { Background = Brushes.Black, Children = { glow, label } };
+        window.Content = root;
+        Settle();
+        var ground = TextSurface.ForLabel(label, null, out var map);
+        check("the glow is sampled in label coordinates over the real base", ground == Colors.Black && map != null &&
+            map.At(50, 30, Colors.Black).R == 64 && map.At(90, 30, Colors.Black).R == 32 && map.At(140, 30, Colors.Black).R == 0);
+        check("a renderer without gradient support still declines the glow", TextSurface.Behind(label) == null);
+        root.Opacity = .7;
+        check("a transparent window or panel cannot use the glow as an opaque backdrop",
+            TextSurface.ForLabel(label, null, out var faded) == null && faded == null);
+        root.Opacity = 1;
+        root.Children.Insert(1, new Border { Background = Brushes.Blue });
+        Settle();
+        check("artwork above the glow still prevents LCD compositing", TextSurface.ForLabel(label, null, out var art) == null && art == null);
     }
 
     private static void Settle()
