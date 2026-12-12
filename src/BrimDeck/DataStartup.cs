@@ -6,8 +6,7 @@ using BrimDeck.Core;
 namespace BrimDeck;
 
 // The data folder at start (About › 数据存储): one the user moved the data to that cannot be reached now (a drive not plugged
-// in) is asked about before anything is read, so BrimDeck never starts an empty copy in its place. And the uninstaller's removal
-// of data that was moved out of the default folder.
+// in) is asked about before anything is read, so BrimDeck never starts an empty copy in its place.
 internal static class DataStartup
 {
     public const string DeleteSwitch = "--delete-data";
@@ -71,33 +70,28 @@ internal static class DataStartup
         return MessageBox.Show(text, title, MessageBoxButton.RetryCancel, MessageBoxImage.Warning) == MessageBoxResult.Retry;
     }
 
-    private static bool There(string folder)
+    internal static string FolderProblem(Exception error) => DataMove.Reason(error) switch
     {
-        try { return Directory.Exists(folder); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        DataMove.Denied => Loc.T("当前用户没有读取权限。", "You do not have read access."),
+        DataMove.Missing => Loc.T("找不到文件夹或磁盘。", "The folder or drive could not be found."),
+        _ => error.Message,
+    };
+
+    // A disconnected optional drive must not delay startup or change where that part is stored.
+    internal static async Task CheckParts(CancellationToken stop)
+    {
+        var parts = DataHome.Places.Parts;
+        if (parts.Count == 0) return;
+        var errors = await Task.Run(() => parts.Select(pair =>
+            (pair.Key, pair.Value, Error: DataHome.FolderError(pair.Value))).Where(p => p.Error is not null).ToList());
+        if (stop.IsCancellationRequested || errors.Count == 0) return;
+        var details = string.Join("\n\n", errors.Select(p =>
+            $"{SettingsWindow.PartName(p.Key)}\n{p.Value}\n{FolderProblem(p.Error!)} {SettingsWindow.PartPaused(p.Key)}"));
+        MessageBox.Show(Loc.T($"部分数据位置暂时无法访问，原路径已保留。\n\n{details}\n\n可在“设置 → 关于 → 数据存储”中检查这些位置。",
+            $"Some data folders are unavailable. Their paths have been kept.\n\n{details}\n\nCheck them in Settings → About → Data storage."),
+            "BrimDeck", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
-    // The uninstaller, deleting user data: the data folder and the parts kept elsewhere go (each a folder BrimDeck made for
-    // itself, or only the part's own names in it); the default folder is the uninstaller's to delete.
-    public static int DeleteMoved(string defaultFolder)
-    {
-        DataHome.UseDefault(defaultFolder);
-        if (!DataHome.TryLoad(out _)) return 1;
-        var places = DataHome.Places;
-        bool all = true;
-        foreach (var (part, folder) in places.Parts)
-        {
-            if (!There(folder)) continue;
-            all &= DataMove.Delete(folder, DataHome.Names(part)).Count == 0;
-            DataMove.RemoveIfEmpty(folder);
-        }
-        if (places.Root is { } root && There(root) && !DataHome.Same(root, defaultFolder))
-        {
-            all &= DataMove.Delete(root, DataMove.Entries(root, null, DataHome.StaysHome)).Count == 0;
-            DataMove.RemoveIfEmpty(root);
-        }
-        return all ? 0 : 1;
-    }
 }
 
 // Asked at start when the data folder cannot be reached: try again, go back to the default folder, or leave BrimDeck closed.

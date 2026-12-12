@@ -48,6 +48,18 @@ public static class DataHome
     public static string Folder(DataPart part) => Places.Parts.TryGetValue(part, out var folder) ? folder : Root;
     public static bool KeptApart(DataPart part) => Places.Parts.ContainsKey(part);
 
+    // A folder that is offline or cannot be listed must never be treated as an empty source.
+    public static Exception? FolderError(string folder)
+    {
+        try
+        {
+            using var items = Directory.EnumerateFileSystemEntries(folder).GetEnumerator();
+            items.MoveNext();
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ex; }
+    }
+
     // The names a part keeps in its folder.
     public static IReadOnlyList<string> Names(DataPart part) => part switch
     {

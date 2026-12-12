@@ -75,12 +75,14 @@ public static class DataMoveJob
         // Switching to the data already there moves nothing.
         if (request.Mode == "use")
         {
-            if (!Directory.Exists(to)) return Failed(request, DataMove.Missing, "");
+            if (DataHome.FolderError(to) is { } unavailable) return Failed(request, DataMove.Reason(unavailable), to, unavailable.Message);
             try { DataHome.Save(Switched(places, request)); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return Failed(request, DataMove.Reason(ex), DataHome.PlaceFile, ex.Message); }
             return Done(request, 0);
         }
 
+        if (DataHome.FolderError(from) is { } sourceError)
+            return Failed(request, "source-unavailable", from, sourceError.Message);
         window.Step(DataMoveStep.Copying);
         // The data already in the new place is put aside first, and put back if the move fails: a part's names are renamed
         // <name>.replaced-<date> beside it; the data folder's entries go into <folder>.replaced-<date> next to it (never the

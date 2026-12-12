@@ -250,6 +250,7 @@ public partial class App : Application
         });
         // After a data move (DataMover) the About page says how it went; files an earlier move could not delete are tried again.
         Dispatcher.BeginInvoke(() => Step(AfterDataMove), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        _ = DataStartup.CheckParts(Lifetime.Token);
         if (e.Args.Contains("--settings")) OpenSettings();
         // An update that kept this version says why on the About page.
         else if (Updates.RestartFailed) OpenUpdateSettings();
