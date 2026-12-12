@@ -351,8 +351,9 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             }
             int target=i; bool selected=page==i;
             var row = new StackPanel { Orientation = Orientation.Horizontal };
-            var icon = NavigationIcon(i, selected ? TextPrimary : TextSecondary); icon.Margin = new Thickness(0,0,10,0); row.Children.Add(icon);
-            row.Children.Add(TextLine(i == 7 ? "BrimDeck" : _pages[i],12.5,selected ? TextPrimary : TextSecondary,selected ? FontWeights.Medium : FontWeights.Normal));
+            var icon = NavigationIcon(i, selected ? TextPrimary : TextSecondary);
+            var label = TextLine(i == 7 ? "BrimDeck" : _pages[i], 12.5, selected ? TextPrimary : TextSecondary, selected ? FontWeights.Medium : FontWeights.Normal);
+            row.Children.Add(new MarkedLine(icon, label, 10));
             if (i == 7) { _updateBadge = UpdateBadge(); row.Children.Add(_updateBadge); }
             var button=new Button { Style=(Style)FindResource("SettingsNav"),Content=row,Margin=new Thickness(0,0,0,4),Tag=selected ? "Selected" : null };
             button.Click+=(_,_)=>ShowPage(target); AutomationProperties.SetName(button,_pages[i]); _navigation.Children.Add(button);

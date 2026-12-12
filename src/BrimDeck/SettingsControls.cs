@@ -18,7 +18,7 @@ public sealed partial class SettingsWindow
         var label = TextLine(title, 13, TextPrimary, FontWeights.SemiBold);
         label.VerticalAlignment = VerticalAlignment.Center;
         if (help is null) return label;
-        return new HelpHeading(label, HelpIcon(title, help, 14)) { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
+        return new HelpHeading(label, HelpIcon(title, help, 14)) { InkCentred = true, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
     }
 
     // The info icon that shows a setting's or a section's description on hover or focus.

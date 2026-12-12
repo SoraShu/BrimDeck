@@ -35,10 +35,10 @@ public sealed partial class SettingsWindow
         foreach (var palette in Enum.GetValues<MonitorPalette>().Where(palette => palette != MonitorPalette.Custom))
         {
             var colors = MonitorThemeColors.For(palette, S.MonitorCustomColors);
-            var content = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            var dots = new StackPanel { Orientation = Orientation.Horizontal };
             foreach (var color in new[] { colors.Performance, colors.Memory, colors.Gpu })
-                content.Children.Add(new Ellipse { Width = 7, Height = 7, Fill = UI.Brush(color), Margin = new Thickness(0, 0, 3, 0), VerticalAlignment = VerticalAlignment.Center });
-            content.Children.Add(new BrowserLabel { Text = MonitorColors.Name(palette), Margin = new Thickness(3, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+                dots.Children.Add(new Ellipse { Width = 7, Height = 7, Fill = UI.Brush(color), Margin = new Thickness(0, 0, 3, 0) });
+            var content = new MarkedLine(dots, new BrowserLabel { Text = MonitorColors.Name(palette) }, 3);
             string help = palette == MonitorPalette.Theme
                 ? Loc.T("使用当前面板主题的颜色，切换主题时随之改变。", "Takes the colors of the panel theme in use, and changes with it.")
                 : Loc.T($"将各项颜色设为“{MonitorColors.Name(palette)}”配色。", $"Sets every color to the {MonitorColors.Name(palette)} scheme.");
@@ -418,8 +418,20 @@ public sealed partial class SettingsWindow
         var row = ReadingColumns();
         var handle = new GripHandle { Width = 22, Background = Brushes.Transparent, Cursor = Cursors.SizeAll, HorizontalAlignment = HorizontalAlignment.Left, Child = Grip(TextTertiary) };
         row.Children.Add(handle);
-        var label = TextLine(name, 13, TextPrimary); label.VerticalAlignment = VerticalAlignment.Center; label.Margin = new Thickness(6, 0, 6, 0);
-        Grid.SetColumn(label, 2); row.Children.Add(label);
+        // The reading's colors in the normal state as the scheme gives them, one per channel (the core columns: one per kind of
+        // core). They are set under "各项颜色", so they only show here.
+        var dots = new StackPanel { Orientation = Orientation.Horizontal, Width = row.ColumnDefinitions[1].Width.Value, Background = Brushes.Transparent,
+            ToolTip = Loc.T("颜色在上方“各项颜色”中设置。", "Set under Reading colors above.") };
+        var fills = Enumerable.Range(0, CompactMonitor.Channels(item)).Select(channel =>
+            new Ellipse { Width = ReadingDot, Height = ReadingDot, Margin = new Thickness(channel == 0 ? 0 : 3, 0, 0, 0) }).ToArray();
+        foreach (var fill in fills) dots.Children.Add(fill);
+        refresh.Add(() =>
+        {
+            var colors = MonitorThemeColors.For(S);
+            for (int channel = 0; channel < fills.Length; channel++) fills[channel].Fill = UI.Brush(RoleColor(colors, CompactMonitor.Role(item, channel)));
+        });
+        var readingName = new MarkedLine(dots, TextLine(name, 13, TextPrimary), 6) { Margin = new Thickness(0, 0, 6, 0) };
+        Grid.SetColumn(readingName, 1); Grid.SetColumnSpan(readingName, 2); row.Children.Add(readingName);
         // CPU, GPU and the drives choose what they show in a menu at the right of their name.
         if (CompactFigures.Has(item))
         {
@@ -432,19 +444,6 @@ public sealed partial class SettingsWindow
             var menu = FramesPartsMenu(refresh, edit);
             Grid.SetColumn(menu, 2); row.Children.Add(menu);
         }
-        // The reading's colors in the normal state as the scheme gives them, one per channel (the core columns: one per kind of
-        // core). They are set under "各项颜色", so they only show here.
-        var dots = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Background = Brushes.Transparent,
-            ToolTip = Loc.T("颜色在上方“各项颜色”中设置。", "Set under Reading colors above.") };
-        var fills = Enumerable.Range(0, CompactMonitor.Channels(item)).Select(channel =>
-            new Ellipse { Width = ReadingDot, Height = ReadingDot, Margin = new Thickness(channel == 0 ? 0 : 3, 0, 0, 0) }).ToArray();
-        foreach (var fill in fills) dots.Children.Add(fill);
-        refresh.Add(() =>
-        {
-            var colors = MonitorThemeColors.For(S);
-            for (int channel = 0; channel < fills.Length; channel++) fills[channel].Fill = UI.Brush(RoleColor(colors, CompactMonitor.Role(item, channel)));
-        });
-        Grid.SetColumn(dots, 1); row.Children.Add(dots);
 
         // The figure switch is for the rings and the drives (off, their boxes alone); the core columns (no figure) and the rates (always
         // text) show it off and dimmed.

@@ -158,9 +158,9 @@ public sealed partial class SettingsWindow
     private FrameworkElement LeftoverLine(DataLeftover leftover)
     {
         var line = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
-        line.Children.Add(new System.Windows.Shapes.Ellipse { Width = 7, Height = 7, Fill = UI.Brush(_palette.Caution), Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center });
+        var dot = new System.Windows.Shapes.Ellipse { Width = 7, Height = 7, Fill = UI.Brush(_palette.Caution) };
         var text = TextLine(Loc.T($"原位置还有 {leftover.Files.Count} 个文件未删除", $"{leftover.Files.Count} {(leftover.Files.Count == 1 ? "file" : "files")} could not be deleted from the old place"), 12, TextSecondary);
-        text.VerticalAlignment = VerticalAlignment.Center; line.Children.Add(text);
+        line.Children.Add(new MarkedLine(dot, text, 7));
         Button Link(string label, Action action)
         {
             var button = ActionButton(label, action); button.Style = (Style)FindResource("SettingsLink"); button.Margin = new Thickness(10, 0, 0, 0); button.FontSize = 12;
@@ -318,7 +318,7 @@ public sealed partial class SettingsWindow
         string title = part is { } named ? Loc.T($"更改{PartName(named)}的位置", $"Move the {PartName(named).ToLowerInvariant()}") : Loc.T("更改数据位置", "Change the data folder");
         var shell = SyncDialog(title, 480);
         // Laid out on whole device pixels, as the settings window is: each check's letters are drawn from a baseline rounded to a
-        // pixel, and StepLine centers the tick or cross on them as drawn from where the line starts. Started between pixels, the
+        // pixel, and MarkedLine centers the tick or cross on them as drawn from where the line starts. Started between pixels, the
         // letters came out up to a pixel lower than the mark's middle.
         shell.Window.UseLayoutRounding = true;
         var body = shell.Body;
