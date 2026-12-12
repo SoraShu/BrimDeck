@@ -637,15 +637,12 @@ public partial class MainWindow
         picker.MouseRightButtonUp += (_, e) => e.Handled = true;
         return picker;
     }
-    // The full name as the owner's tip, only while its label is cut short or hidden. The tip is set and taken away as the label's
-    // width changes; refusing it in ToolTipOpening instead still let it open over names shown whole.
+    // Wait for the first layout. When a tab is rebuilt under the pointer, WPF can queue a tip
+    // before the label has a width and open it empty after layout clears the text.
     private void CutTip(FrameworkElement owner, TextBlock label, string text, ShelfLayout layout)
     {
         double whole = TextWidth(text, layout.Body, FontWeights.Normal);
-        void Set() => owner.ToolTip = !label.IsVisible || label.ActualWidth + .5 < whole ? text : null;
-        label.SizeChanged += (_, _) => Set();
-        label.IsVisibleChanged += (_, _) => Set();
-        Set();
+        label.SizeChanged += (_, e) => owner.ToolTip = e.NewSize.Width + .5 < whole ? text : null;
     }
     // An icon button's note: shown as soon as the pointer is on the button and gone as soon as it leaves. WPF's own note waits a
     // moment, and stays open while the pointer moves toward it, over the button beside.
