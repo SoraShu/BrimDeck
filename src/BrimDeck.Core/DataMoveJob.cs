@@ -66,7 +66,11 @@ public static class DataMoveJob
         string from = request.From, to = request.To;
         bool part = request.Kind == "part" && request.Part is not null;
         var names = part ? DataHome.Names(request.Part!.Value) : null;
-        var places = DataHome.Load();
+        if (!DataHome.TryLoad(out var error))
+            return Failed(request, DataMove.Reason(error), DataHome.PlacePath, error.Message);
+        var places = DataHome.Places;
+        if (!DataHome.Same(from, part ? DataHome.Folder(request.Part!.Value) : DataHome.Root))
+            return Failed(request, "location-changed", DataHome.PlacePath);
 
         // Switching to the data already there moves nothing.
         if (request.Mode == "use")

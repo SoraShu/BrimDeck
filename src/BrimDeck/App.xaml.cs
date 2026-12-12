@@ -116,18 +116,28 @@ public partial class App : Application
         var suffix = Environment.UserName;
         var eventName = "Local\\BrimDeck.Settings." + suffix;
         _mutex = new Mutex(true, "Local\\BrimDeck.Instance." + suffix, out var first);
+        if (DataMover.StartupBlocked(out var error))
+        {
+            // Release before showing the message so the helper can reopen the app.
+            _mutex.Dispose(); _mutex = null;
+            Loc.Use(Loc.SystemLanguage());
+            string message = error is null
+                ? Loc.T("BrimDeck 正在迁移数据，完成后会自动打开。请查看迁移窗口中的进度。",
+                    "BrimDeck is moving your data and will reopen when finished. See the move window for progress.")
+                : Loc.T($"无法检查数据迁移状态，BrimDeck 暂时无法启动。\n\n{error.Message}",
+                    $"BrimDeck cannot start because it could not check the data move status.\n\n{error.Message}");
+            MessageBox.Show(message, "BrimDeck", MessageBoxButton.OK, error is null ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            Shutdown(); return;
+        }
         if (!first)
         {
             try { using var existing = EventWaitHandle.OpenExisting(eventName); existing.Set(); } catch (WaitHandleCannotBeOpenedException) { }
             Shutdown(); return;
         }
         SetCurrentProcessExplicitAppUserModelID("BrimDeck.Desktop");
-        // While the data is being moved (DataMover) BrimDeck stays closed; the move opens it when it ends.
-        if (DataMover.Running) { Shutdown(); return; }
         // Where the data is (About › 数据存储). A data folder that cannot be reached is asked about before anything is read, so
         // that no empty data is started somewhere else.
-        DataHome.Load();
-        if (!DataStartup.Reachable()) { Shutdown(); return; }
+        if (!DataStartup.Load()) { Shutdown(); return; }
         RecordCrashes();
         var folder = DataHome.Root;
         // 和风密钥存在 DPAPI 的 secrets.dat 里，与设置分开存放，所以先接上密钥存储再读设置。
@@ -249,6 +259,18 @@ public partial class App : Application
         if (Exiting) return;
         if (DataMover.TakeResult() is { Cancelled: false } moved)
         {
+            if (moved.Reason is "interrupted" or "location-changed")
+            {
+                string current = moved.Part is { } part ? DataHome.Folder(part) : DataHome.Root;
+                string reason = moved.Reason == "interrupted"
+                    ? Loc.T("上次迁移未正常结束。请核对两个位置的文件，确认数据完整前请勿删除任何一份。",
+                        "The last move was interrupted. Check both folders and keep both copies until you have verified your data.")
+                    : Loc.T("数据位置已更改，上次迁移请求已取消。", "The data location changed. The previous move was cancelled.");
+                MessageBox.Show(Loc.T($"{reason}\n\n当前使用的位置：{current}\n原位置：{moved.From}\n目标位置：{moved.To}",
+                    $"{reason}\n\nCurrent folder: {current}\nOriginal folder: {moved.From}\nDestination: {moved.To}"),
+                    "BrimDeck", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
             ShowSettings(false);
             _settingsWindow?.ShowDataMoveResult(moved);
             return;

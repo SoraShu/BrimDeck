@@ -40,12 +40,30 @@ static class DataMoveTests
         check("data places: a part that follows is in the data folder", DataHome.Folder(DataPart.Notices) == @"D:\Data\BrimDeck" && !DataHome.KeptApart(DataPart.Notices));
         DataHome.Save(DataPlaces.Defaults);
         check("data places: the default places leave no file", !File.Exists(DataHome.PlacePath) && DataHome.Root == folder);
-        File.WriteAllText(DataHome.PlacePath, "{ not json");
-        check("data places: a damaged file keeps the default folder", DataHome.Load() == DataPlaces.Defaults);
-        File.WriteAllText(DataHome.PlacePath, "{\"root\":\"relative\\\\path\",\"parts\":{\"agenda\":\"also relative\",\"nothing\":\"D:\\\\X\"}}");
-        var odd = DataHome.Load();
-        check("data places: relative paths and unknown parts are ignored", odd.Root is null && odd.Parts.Count == 0);
+        DataHome.Save(places);
+        using (File.Open(DataHome.PlacePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            check("data places: a locked file stops startup without switching folders",
+                !DataHome.TryLoad(out var error) && error is IOException && DataHome.Places == places);
+            var move = Move("root", null, folder, Path.Combine(folder, "new"));
+            check("data places: a locked file stops the move before copying", !move.Ok && move.File == DataHome.PlacePath && !Directory.Exists(move.To));
+        }
+        check("data places: retry reads the original location", DataHome.TryLoad(out _) && DataHome.Root == places.Root);
+        var good = DataHome.Places;
+        foreach (string text in new[] { "{ not json", "null", "{}", "{\"root\":\"relative\"}", "{\"parts\":{\"agenda\":\"relative\"}}",
+            "{\"leftover\":{\"folder\":\"D:\\\\Old\",\"files\":[null]}}" })
+        {
+            File.WriteAllText(DataHome.PlacePath, text);
+            check("data places: invalid data cannot silently select defaults " + text, !DataHome.TryLoad(out var error)
+                && error is InvalidDataException && DataHome.Places == good && File.ReadAllText(DataHome.PlacePath) == text);
+        }
+        File.WriteAllText(DataHome.PlacePath, "{\"root\":\"D:\\\\Data\",\"parts\":{\"future\":\"D:\\\\X\"}}");
+        check("data places: unknown parts do not affect a valid location", DataHome.Load().Parts.Count == 0 && DataHome.Root == @"D:\Data");
         File.Delete(DataHome.PlacePath);
+        Directory.CreateDirectory(DataHome.PlacePath);
+        check("data places: an inaccessible path is not a missing file", !DataHome.TryLoad(out var denied) && denied is UnauthorizedAccessException);
+        Directory.Delete(DataHome.PlacePath);
+        check("data places: a default folder needs no location file", DataHome.Load() == DataPlaces.Defaults);
     }
 
     private static void Target(string folder, Action<string, bool> check)
@@ -276,6 +294,9 @@ static class DataMoveTests
         var used = Move("root", null, g, f, mode: "use");
         check("data job: using the data there switches only", used.Ok && DataHome.Load().Root == f && File.Exists(Path.Combine(g, "settings.json")) && Only(f, "settings.json"));
 
+        check("data job: a stale request cannot move files from an inactive folder",
+            Move("root", null, g, home).Reason == "location-changed" && DataHome.Load().Root == f && File.Exists(Path.Combine(g, "settings.json")));
+        check("data job: switch back to the previous folder", Move("root", null, f, g, mode: "use").Ok);
         // Back to the default folder, keeping the old files this time.
         var home2 = Move("root", null, g, home, keep: true);
         check("data job: back to the default folder", home2.Ok && DataHome.Load().Root is null && !File.Exists(DataHome.PlacePath)

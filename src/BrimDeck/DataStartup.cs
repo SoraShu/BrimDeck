@@ -12,11 +12,27 @@ internal static class DataStartup
 {
     public const string DeleteSwitch = "--delete-data";
 
-    // True when BrimDeck may start: the data folder is there, or the user went back to the default one.
-    public static bool Reachable()
+    // Read before any settings or services can create data in the default folder.
+    public static bool Load()
     {
-        while (DataHome.Places.Root is { } root && !There(root))
+        while (true)
         {
+            if (!DataHome.TryLoad(out var error))
+            {
+                if (Retry(DataHome.PlacePath, error)) continue;
+                return false;
+            }
+            if (DataHome.Places.Root is not { } root) return true;
+            try
+            {
+                if ((File.GetAttributes(root) & FileAttributes.Directory) != 0) return true;
+            }
+            catch (Exception ex) when (ex is DirectoryNotFoundException or FileNotFoundException or DriveNotFoundException) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (Retry(root, ex)) continue;
+                return false;
+            }
             var dialog = new DataUnavailableDialog(root);
             dialog.ShowModal();
             switch (dialog.Choice)
@@ -24,12 +40,35 @@ internal static class DataStartup
                 case DataUnavailableDialog.Answer.Retry: continue;
                 case DataUnavailableDialog.Answer.Default:
                     try { DataHome.Save(DataHome.Places with { Root = null }); }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        if (Retry(DataHome.PlacePath, ex, saving: true)) continue;
+                        return false;
+                    }
                     return true;
                 default: return false;
             }
         }
-        return true;
+    }
+
+    private static bool Retry(string path, Exception error, bool saving = false)
+    {
+        Loc.Use(Loc.SystemLanguage());
+        string reason = error is InvalidDataException
+            ? Loc.T("数据位置配置文件已损坏或格式不正确。请检查文件内容。", "The data location file is damaged or invalid. Check its contents.")
+            : DataMove.Reason(error) switch
+            {
+                DataMove.Denied => saving
+                    ? Loc.T("当前用户没有写入权限。请检查文件和文件夹的权限。", "You do not have write access. Check the file and folder permissions.")
+                    : Loc.T("当前用户没有读取权限。请检查文件和文件夹的权限。", "You do not have read access. Check the file and folder permissions."),
+                DataMove.InUse => Loc.T("文件正被其他程序占用。请关闭占用它的程序。", "Another program is using the file. Close that program."),
+                _ => error.Message,
+            };
+        string title = saving ? Loc.T("无法保存数据位置配置", "Could not save the data location")
+            : Loc.T("无法读取数据位置", "Could not read the data location");
+        string text = Loc.T($"BrimDeck 暂时无法启动。{reason}\n\n{path}\n\n数据位置未更改。解决问题后请重试，或选择“取消”退出。",
+            $"BrimDeck cannot start. {reason}\n\n{path}\n\nThe data location is unchanged. Fix the problem and retry, or cancel to exit.");
+        return MessageBox.Show(text, title, MessageBoxButton.RetryCancel, MessageBoxImage.Warning) == MessageBoxResult.Retry;
     }
 
     private static bool There(string folder)
@@ -43,7 +82,8 @@ internal static class DataStartup
     public static int DeleteMoved(string defaultFolder)
     {
         DataHome.UseDefault(defaultFolder);
-        var places = DataHome.Load();
+        if (!DataHome.TryLoad(out _)) return 1;
+        var places = DataHome.Places;
         bool all = true;
         foreach (var (part, folder) in places.Parts)
         {
