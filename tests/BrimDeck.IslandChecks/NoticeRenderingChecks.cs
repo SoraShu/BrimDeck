@@ -6,8 +6,55 @@ using BrimDeck.Core.Notices;
 
 internal static class NoticeRenderingChecks
 {
+    // Reuse the retained slice brushes through a fade, hide and replay. This window
+    // has no live notification or clipboard source.
+    internal static void CheckBackdrop(IslandNotice window, MainWindow deck, BrimDeck.Core.CollapsedShape shape)
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        void Set(string field, object value) => typeof(IslandNotice).GetField(field, flags)!.SetValue(window, value);
+        var layer = (FrameworkElement)typeof(IslandNotice).GetField("_reboundBackdrop", flags)!.GetValue(window)!;
+        deck.IslandShadow = new CompactShadowView();
+        Set("_shape", shape);
+        Set("_restIsland", new Rect(40, 24, 520, 32));
+        Set("_cx", 300d);
+        Set("_drawnWidth", 520d);
+        Set("_k", 1d);
+        Set("_sliceDpi", 1d);
+        typeof(IslandNotice).GetMethod("DressReboundVisuals", flags)!.Invoke(window, null);
+        layer.Visibility = Visibility.Visible;
+        layer.Width = 600;
+        layer.Height = 80;
+        layer.Measure(new Size(600, 80));
+        layer.Arrange(new Rect(0, 0, 600, 80));
+        var target = new RenderTargetBitmap(600, 80, 96, 96, PixelFormats.Pbgra32);
+        uint[] Draw(double opacity)
+        {
+            window.SetGlowForSnapshot(opacity);
+            target.Clear();
+            target.Render(layer);
+            var pixels = new uint[600 * 80];
+            target.CopyPixels(pixels, 600 * 4, 0);
+            return pixels;
+        }
+        var rest = Draw(0);
+        var half = Draw(.5);
+        var full = Draw(1);
+        if (rest.SequenceEqual(half) || half.SequenceEqual(full) || !rest.SequenceEqual(Draw(0)) || !half.SequenceEqual(Draw(.5)))
+            throw new InvalidOperationException("A notice backdrop lost its fade or retained stale light on replay.");
+        Console.WriteLine("PASS: retained backdrop fades and replays without residual light");
+    }
+
     public static void Run()
     {
+        bool near = false;
+        int entries = 0;
+        foreach (int distance in new[] { 400, 240, 200, 0, 0, 241, 239, 280, 239 })
+        {
+            bool next = MainWindow.NearRow(near, distance * distance);
+            if (!near && next) entries++;
+            near = next;
+        }
+        if (entries != 2) throw new InvalidOperationException("Repeated prefetch without a new pointer approach.");
         var fade = new System.Windows.Media.Animation.DoubleAnimation();
         IslandNotice.LimitFrames(fade);
         int? fps = System.Windows.Media.Animation.Timeline.GetDesiredFrameRate(fade);

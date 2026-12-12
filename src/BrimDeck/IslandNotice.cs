@@ -115,6 +115,8 @@ internal sealed partial class IslandNotice : Window
         }
         foreach (var layer in new[] { _shadow, _shade, _glowWide, _glowCore, _bloomWide, _bloomMiddle, _bloomSmall, _edge }) layer.Shown = 0;
         InitReboundVisuals();
+        // LiquidOverlay has already antialiased each device pixel at this monitor's DPI.
+        RenderOptions.SetBitmapScalingMode(_parts, BitmapScalingMode.NearestNeighbor);
         // The content is clipped to the island's outline. It lies in a container of its own: a frame that draws anything makes
         // WPF work out the bounds of every child of the stage again, and for a clipped child that is the bounds of its clip, each
         // time. Straight under the stage, the content's clip took about a quarter of what a frame of the liquid cost this thread.

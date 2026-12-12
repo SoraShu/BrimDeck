@@ -29,6 +29,27 @@ internal static class Checks
         if (args is ["agent-icons"]) return AgentIconChecks.Run();
         try
         {
+            if (MainWindow.CompactHostWidth(1000, 1920, 1920, false, 0) != 1120 ||
+                MainWindow.CompactHostWidth(1056, 1920, 1120, true, 0) != 1120 ||
+                MainWindow.CompactHostWidth(1056.1, 1920, 1120, true, 0) != 1177 ||
+                MainWindow.CompactHostWidth(920, 1920, 1120, true, 0) != 1120 ||
+                MainWindow.CompactHostWidth(910, 1920, 1120, true, 0) != 1030 ||
+                MainWindow.CompactHostWidth(1910, 1920, 1120, true, 0) != 1920 ||
+                MainWindow.CompactHostWidth(900, 1920, 1120, true, 1) != 1920)
+                return Fail("lyric changes should reuse the host without clipping the island or its shadow");
+            var quotaApp = new AppEntry { QuotaSource = ProviderId.Codex };
+            var metric = new UsageMetric(MetricKind.Percent, "week") { Percent = 20 };
+            var prior = new ProviderSnapshot(ProviderId.Codex) { Metrics = [metric] };
+            var fresh = new ProviderSnapshot(ProviderId.Codex) { Metrics = [metric with { }], UsageNote = "updated" };
+            if (MainWindow.CompactQuotasChanged([quotaApp], [prior], [fresh]))
+                return Fail("a usage-only refresh should keep the compact row");
+            fresh.Metrics = [metric with { Percent = 25 }];
+            if (!MainWindow.CompactQuotasChanged([quotaApp], [prior], [fresh]))
+                return Fail("a changed quota should redraw the compact row");
+            fresh.Metrics = [metric];
+            prior.LastSeenAt = DateTimeOffset.UtcNow;
+            if (!MainWindow.CompactQuotasChanged([quotaApp], [prior], [fresh]))
+                return Fail("an identical fresh reading should replace a dimmed restored quota");
             var shift = new TranslateTransform { X = 4 };
             if (!MainWindow.AtAnimationTarget(shift, TranslateTransform.XProperty, 4d) || shift.HasAnimatedProperties)
                 return Fail("a settled surface should need no animation clock");
@@ -95,12 +116,32 @@ internal static class Checks
             if (row.Clip is not null || row.Width != rest.Width) return Fail("the settled row must be fully visible");
             Console.WriteLine("PASS: the returning row keeps its width and is clipped from the first fade frame until it fits");
             CheckNoticeGap(window, deck, shape);
+            NoticeRenderingChecks.CheckBackdrop(window, deck, shape);
             window.Close();
             CheckMotionHandoff();
             NoticeRenderingChecks.Run();
+            CheckBinaryRows();
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+
+    private static void CheckBinaryRows()
+    {
+        // An empty SQLite file is enough for a read-only SELECT of literal values.
+        var path = System.IO.Path.GetTempFileName();
+        try
+        {
+            var desktop = new BrimDeck.Native.DesktopSources();
+            var rows = new List<string>();
+            bool read = desktop.ReadBlobs(path, "SELECT X'00FF01' UNION ALL SELECT X'' UNION ALL SELECT X'FE00'",
+                bytes => rows.Add(Convert.ToHexString(bytes)));
+            if (!read || !rows.SequenceEqual(["00FF01", "", "FE00"]) ||
+                desktop.ReadBlobs(path, "SELECT missing FROM missing_table", _ => throw new InvalidOperationException()))
+                throw new InvalidOperationException("Binary usage metadata did not survive the SQLite row boundary.");
+            Console.WriteLine("PASS: SQLite delivers binary usage rows intact and reports failed reads");
+        }
+        finally { System.IO.File.Delete(path); }
     }
 
     private static void CheckNoticeGap(IslandNotice window, MainWindow deck, CollapsedShape shape)

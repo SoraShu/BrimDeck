@@ -25,6 +25,8 @@ public interface IDesktopSources
     bool AntigravityUnreadable => false;
     // Runs a read-only query against a local SQLite database; null means the database could not be opened or queried.
     IReadOnlyList<string?[]>? QueryDatabase(string database, string sql) => null;
+    // Visit one binary column while each SQLite row is valid. Discard partial results on failure.
+    bool ReadBlobs(string database, string sql, Action<ReadOnlySpan<byte>> visit) => false;
     // Decrypts the base64 of a Windows DPAPI blob of the current user (CodeAgent's sign-in); null when it cannot.
     string? UnprotectUserData(string base64) => null;
     // Runs CodeAgent CLI's `auth status` to renew an expired CodeAgent sign-in kept in home (CodeAgentUsage); true when the file

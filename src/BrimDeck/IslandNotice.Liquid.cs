@@ -46,6 +46,7 @@ internal sealed partial class IslandNotice
         private readonly double _unit;
         private readonly List<Strip> _strips;
         private readonly byte[] _light;
+        private readonly uint[] _lightPixels = new uint[256];
         private const int Subpixels = 32, Shades = 32;
         private readonly int _levels;
 
@@ -57,6 +58,7 @@ internal sealed partial class IslandNotice
         public LiquidOverlay(OverlayKey key)
         {
             Key = key;
+            for (int i = 0; i < _lightPixels.Length; i++) _lightPixels[i] = Pixel(key.Light, i);
             _unit = key.Scale * key.Dpi;
             _pad = (int)Math.Ceiling(IslandLiquid.Band * _unit) + 1;
             _width = (int)Math.Round(key.Model.Width * _unit) + 2 * _pad;
@@ -179,7 +181,8 @@ internal sealed partial class IslandNotice
         {
             double rim = Key.RimWidth * Key.Dpi, rimAlpha = Key.Rim.A * Key.RimOpacity;
             uint fill = Pixel(Key.Fill, 255);
-            foreach (var strip in _strips)
+            double solidDepth = Math.Max(Key.Dpi, rim + .5);
+            foreach (ref readonly var strip in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_strips))
             {
                 int i = strip.Index;
                 double h = heights[i] + (heights[i + 1] - heights[i]) * strip.Mix;
@@ -192,11 +195,11 @@ internal sealed partial class IslandNotice
                 {
                     double d = strip.Depth + j + offset;
                     if (d < -.5) continue;
-                    bool solid = swell && strip.Depth + j < Math.Max(Key.Dpi, rim + .5);
+                    bool solid = swell && strip.Depth + j < solidDepth;
                     if (!solid && glow <= 0) break;
                     int index = (int)(d * Subpixels + .5);
                     int light = glow > 0 && (uint)index < _levels ? (int)(_light[strip.Light + index] * glow + .5) : 0;
-                    if (!solid) { if (light > 0) pixels[p] = Pixel(Key.Light, light); continue; }
+                    if (!solid) { if (light > 0) pixels[p] = _lightPixels[light]; continue; }
                     int alpha = (int)(Math.Min(1, d + .5) * 255 + .5);
                     int border = rim > 0 ? (int)(Math.Clamp(rim - d + .5, 0, 1) * rimAlpha + .5) : 0;
                     if (border + light == 0 && alpha == 255) { pixels[p] = fill; continue; }

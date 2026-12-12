@@ -18,7 +18,7 @@ namespace BrimDeck;
 // - A single layout-free DrawingVisual host (_reboundBackdrop) paints shadow, shade, glow, body, and edge light directly
 //   from pure-CPU 3-slice bitmaps (ReboundSlices + CompactShadowView). Changing width never triggers WPF Measure/Arrange,
 //   never rebuilds IslandBorder Bezier outlines or Pen-widened strokes, and never runs WPF BlurEffect / RenderTargetBitmap.
-// - The shade, glow and edge light each fade by changing the opacity of a retained visual layer.
+// - The shade, glow and edge light fade by changing their individual bitmap brushes.
 // - The notice's content slot (_reboundContentSlot) and return snapshot (_returnImage) sit directly on _stage at fixed
 //   centred coordinates, so BrowserLabel never sees LayoutUpdated or re-rasterizes during width animation; simple rectangular
 //   clips are applied only while the island is narrower than the content.
@@ -863,9 +863,8 @@ internal sealed partial class IslandNotice
     }
 
     // Layout-free retained visual host with 5 stacked DrawingVisuals (shadow, shade, glow, body, edge).
-    // Uses only frozen BitmapSources and frozen Brushes (zero mutable ImageBrushes -> zero per-frame Freezable/DUCE
-    // allocations), and when width is settled during the glow flash, only DrawingVisual.Opacity is updated with zero
-    // RenderOpen() calls.
+    // Frozen bitmap sources are shared. Each window retains its own brushes to fade the
+    // disjoint slices directly, avoiding a window-sized opacity group on every frame.
     // Layout-free, zero-RenderOpen-per-frame retained visual host for shadow, shade, glow, body, and edge light.
     // Each 3-slice layer records its Left, 1-DIP Mid, and Right DrawingVisuals ONCE when the slice changes, and
     // per-frame width updates ONLY mutate Visual.Offset and ScaleTransform.ScaleX (zero RenderOpen, zero RenderData
@@ -886,9 +885,9 @@ internal sealed partial class IslandNotice
             AddVisualChild(_glowLayer.Root);
             AddVisualChild(_bodyLayer.Root);
             AddVisualChild(_edgeLayer.Root);
-            _shadeLayer.Root.Opacity = 0;
-            _glowLayer.Root.Opacity = 0;
-            _edgeLayer.Root.Opacity = 0;
+            _shadeLayer.Hide();
+            _glowLayer.Hide();
+            _edgeLayer.Hide();
         }
 
         protected override int VisualChildrenCount => 5;
@@ -913,9 +912,9 @@ internal sealed partial class IslandNotice
 
         public void SetOpacities(double shadeOp, double glowOp, double edgeOp)
         {
-            if (_shadeLayer.Root.Opacity != shadeOp) _shadeLayer.Root.Opacity = shadeOp;
-            if (_glowLayer.Root.Opacity != glowOp) _glowLayer.Root.Opacity = glowOp;
-            if (_edgeLayer.Root.Opacity != edgeOp) _edgeLayer.Root.Opacity = edgeOp;
+            _shadeLayer.SetOpacity(shadeOp);
+            _glowLayer.SetOpacity(glowOp);
+            _edgeLayer.SetOpacity(edgeOp);
         }
 
         public void Update(
@@ -935,7 +934,7 @@ internal sealed partial class IslandNotice
             // 1) Shadow
             if (shadowSlice is not null && shadowOpacity > 0.001)
             {
-                if (_shadowLayer.Root.Opacity != shadowOpacity) _shadowLayer.Root.Opacity = shadowOpacity;
+                _shadowLayer.SetOpacity(shadowOpacity);
                 _shadowLayer.Place(shadowSlice, left, top + shadowDepth, w, dpi, shadowOcclude);
             }
             else _shadowLayer.Hide();
@@ -982,6 +981,25 @@ internal sealed partial class IslandNotice
                 _right.Transform = _rightScale;
             }
 
+            // The slices have disjoint, pixel-aligned bounds. Fade each one directly so
+            // WPF does not blend a full-width intermediate surface across the empty middle.
+            private readonly List<ImageBrush> _inks = new(4);
+            private double _alpha = 1;
+            private void Draw(DrawingContext dc, BitmapSource image, Rect box)
+            {
+                var ink = new ImageBrush(image) { Opacity = _alpha };
+                _inks.Add(ink);
+                dc.DrawRectangle(ink, null, box);
+            }
+
+            public void SetOpacity(double value)
+            {
+                if (_alpha == value) return;
+                if ((_alpha == 0) != (value == 0)) Root.Opacity = value == 0 ? 0 : 1;
+                _alpha = value;
+                foreach (var brush in _inks) brush.Opacity = value;
+            }
+
             public void Clear()
             {
                 if (_hasContent)
@@ -992,13 +1010,11 @@ internal sealed partial class IslandNotice
                     _hasContent = false;
                 }
                 _recorded = null;
-                Root.Opacity = 0;
+                _inks.Clear();
+                Hide();
             }
 
-            public void Hide()
-            {
-                if (Root.Opacity != 0) Root.Opacity = 0;
-            }
+            public void Hide() => SetOpacity(0);
 
             public void Place(ReboundSlices.Slice3 slice, double islandLeft, double islandTop, double islandW, double dpi, bool occludeCenter)
             {
@@ -1008,23 +1024,24 @@ internal sealed partial class IslandNotice
                     _recorded = slice;
                     _recordedOcclude = occludeCenter;
                     _hasContent = true;
+                    _inks.Clear();
 
                     using (var dc = _left.RenderOpen())
-                        dc.DrawImage(slice.Left, new Rect(0, 0, slice.LeftDip, slice.TotalHDip));
+                        Draw(dc, slice.Left, new Rect(0, 0, slice.LeftDip, slice.TotalHDip));
                     using (var dc = _right.RenderOpen())
-                        dc.DrawImage(slice.Right, new Rect(0, 0, slice.RightDip, slice.TotalHDip));
+                        Draw(dc, slice.Right, new Rect(0, 0, slice.RightDip, slice.TotalHDip));
                     using (var dc = _mid.RenderOpen())
                     {
                         if (occludeCenter && (slice.MidTop is not null || slice.MidBottom is not null))
                         {
                             if (slice.MidTop is not null)
-                                dc.DrawImage(slice.MidTop, new Rect(0, 0, 1.0, slice.MidTopHDip));
+                                Draw(dc, slice.MidTop, new Rect(0, 0, 1.0, slice.MidTopHDip));
                             if (slice.MidBottom is not null)
-                                dc.DrawImage(slice.MidBottom, new Rect(0, slice.MidBottomYDip, 1.0, slice.MidBottomHDip));
+                                Draw(dc, slice.MidBottom, new Rect(0, slice.MidBottomYDip, 1.0, slice.MidBottomHDip));
                         }
                         else
                         {
-                            dc.DrawImage(slice.Mid, new Rect(0, 0, 1.0, slice.TotalHDip));
+                            Draw(dc, slice.Mid, new Rect(0, 0, 1.0, slice.TotalHDip));
                         }
                     }
                 }
